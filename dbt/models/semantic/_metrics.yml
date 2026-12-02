@@ -72,6 +72,41 @@ metrics:
     type_params: {measure: cm2}
     config: {meta: {owner: finance}}
 
+  - name: discounts
+    label: Discounts
+    description: Webshop discount codes, USD.
+    type: simple
+    type_params: {measure: discounts}
+    config: {meta: {owner: finance}}
+
+  - name: shipping_income
+    label: Shipping income
+    description: Shipping charged to webshop customers, USD.
+    type: simple
+    type_params: {measure: shipping_income}
+    config: {meta: {owner: finance}}
+
+  - name: shipping_cost
+    label: Shipping cost
+    description: 3PL parcel cost for webshop orders and freight for wholesale invoices, USD.
+    type: simple
+    type_params: {measure: shipping_cost}
+    config: {meta: {owner: operations}}
+
+  - name: payment_fees
+    label: Payment fees
+    description: Stripe fees on webshop orders, USD. Not returned on refunds.
+    type: simple
+    type_params: {measure: payment_fees}
+    config: {meta: {owner: finance}}
+
+  - name: marketplace_fees
+    label: Marketplace fees
+    description: Amazon commission and FBA fulfilment fees, net of commission refunds, USD.
+    type: simple
+    type_params: {measure: marketplace_fees}
+    config: {meta: {owner: finance}}
+
   - name: ad_spend
     label: Ad spend
     description: Meta + Google spend, USD. Allocated to the webshop channel.

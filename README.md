@@ -14,6 +14,40 @@ This project builds the whole chain on a realistic company and measures the resu
 3. **AI analyst:** an agent answers through a semantic layer and verified queries via MCP, and an
    evaluation suite measures its accuracy against known correct answers.
 
+## Results
+
+**Same model, same 30 business questions, two ways to the data:**
+
+| | Agent on raw tables | Agent on the semantic layer |
+|---|---:|---:|
+| **Correct answers** | **11/30 (37%)** | **30/30 (100%)** |
+| Tool calls per question | 14.4 | 2.6 |
+| Seconds per question | 42 | 12 |
+| Input tokens (all 30 questions) | 1.98M | 0.23M |
+
+| Data problem the question touches | Raw agent | Semantic agent |
+|---|---:|---:|
+| E1 duplicate orders | 6/20 | 20/20 |
+| E2 refunds in a later month | 5/14 | 14/14 |
+| E3 wrong currency | 2/7 | 7/7 |
+| E4 timezones | 7/17 | 17/17 |
+| E5 ad platform over-attribution | 0/3 | 3/3 |
+| E6 current vs historical cost | 2/8 | 8/8 |
+| none (control) | 2/3 | 3/3 |
+
+A wrong answer is one more than 0.1% off for amounts, any count that is not exact, or more than
+0.1 percentage points off for percentages. Model: Claude Haiku for both agents. Full results in
+[reports/eval_results.md](reports/eval_results.md).
+
+The raw agent does not fail because the model is weak: a stronger model returned the same wrong numbers
+on the same questions. It fails because the data is wrong in ways that look plausible. The fix is the data
+layer, not a bigger model.
+
+Also verified:
+- **Warehouse vs ground truth:** every monthly metric per channel matches to the cent.
+- **Data Trust Audit:** finds all six planted problems with the exact count and USD impact:
+  $864k misstated (Meta over-attribution alone $654k) and $2.4M booked in the wrong period.
+
 ## The company
 
 **Hearth & Hollow** (fictional) is a US home & kitchen brand selling through its own webshop, Amazon (US, CA,
@@ -79,7 +113,7 @@ that the Data Trust Audit finds every planted problem with the right impact.
 ### Semantic layer
 
 `dbt/models/semantic/` defines the business vocabulary in the dbt Semantic Layer (MetricFlow) format:
-three semantic models (channel margin per day, orders, ad performance) and 22 metrics such as
+three semantic models (channel margin per day, orders, ad performance) and 27 metrics such as
 `net_revenue`, `cm3`, `cm3_margin`, `mer`, `roas` vs `platform_roas` and `attribution_over_claim`,
 each with a description and an owner. The AI analyst starts from these definitions instead of
 writing SQL against raw tables.
@@ -98,6 +132,28 @@ python scripts/audit_report.py --project YOUR_PROJECT_ID    # writes reports/dat
 dbt models in the `audit` dataset detect each data problem from the raw sources alone and size its
 impact in USD and as a share of net revenue. `reports/data_trust_audit.md` is the client-ready output.
 
+### AI analyst and accuracy evaluation
+
+`analyst/tools.py` gives an agent three ways to the data, and `analyst/mcp_server.py` exposes them over MCP
+(see `.mcp.json` for Claude Code):
+
+| Tool | What it does |
+|---|---|
+| `search_semantic` | finds approved metrics, their definitions, owners and valid group-bys |
+| `query_metrics` | answers through MetricFlow, so the SQL comes from the semantic layer |
+| `mart_sql` | read-only SQL on the cleaned marts: one statement, dataset allowlist, 2 GB dry-run cap, 200 rows, logged |
+
+`evals/` measures what this is worth. 30 business questions get exact answers from the ground truth, each
+tagged with the data problems it touches. The same model answers them twice: once with only the raw tables
+(what most "chat with your data" setups provide) and once through the semantic layer.
+
+```bash
+python evals/build_eval_set.py                        # 30 questions + correct answers
+export ANTHROPIC_API_KEY=...
+python evals/run_evals.py                             # 10 core questions covering E1-E6, Haiku
+python evals/run_evals.py --set all                   # all 30 questions
+```
+
 ## Metric definitions
 
 See [docs/data_model.md](docs/data_model.md). In short:
@@ -115,9 +171,10 @@ cm3 = cm2 - ad_spend
 - [x] **Week 2a:** dbt models (staging → marts) for true margin per order and channel, checked against
       ground truth
 - [x] **Week 2b:** Data Trust Audit that detects and sizes every anomaly from raw data
-- [x] **Week 2c:** semantic layer (dbt / MetricFlow): 22 approved metrics with owners and descriptions
-- [ ] **Week 3:** MCP gateway (`search_semantic`, `run_verified_query`, `guarded_sql`), evaluation suite:
-      accuracy of an agent on raw tables vs through the semantic layer
+- [x] **Week 2c:** semantic layer (dbt / MetricFlow): 27 approved metrics with owners and descriptions
+- [x] **Week 3a:** analyst tools and MCP server (`search_semantic`, `query_metrics`, `mart_sql`), 30-question
+      evaluation set from ground truth, eval runner (raw tables vs semantic layer)
+- [x] **Week 3b:** evaluation run: semantic layer 30/30, raw tables 11/30
 - [ ] **Week 4:** report page with root cause and recommended action, case study write-up and demo video
 
 ## Design principles
