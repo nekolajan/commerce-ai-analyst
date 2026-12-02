@@ -14,3 +14,5 @@ dbt/dbt_packages/
 dbt/logs/
 logs/
 dbt/profiles.yml
+# dbt anonymous user id (local)
+dbt/.user.yml
