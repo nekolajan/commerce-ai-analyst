@@ -1,0 +1,38 @@
+# Fixed catalog of recommended actions. Every problem on the report page maps to exactly one of
+# these, so actions can be tracked and compared over time (no free-text advice).
+reduce_campaign_budget:
+  label: Cut or pause the campaign budget
+  owner: marketing
+  description: The campaign returns clearly less per dollar than the rest of the account.
+judge_on_warehouse_roas:
+  label: Make budget decisions on warehouse ROAS, not platform ROAS
+  owner: marketing
+  description: The platform claims noticeably more revenue than its orders show.
+review_supplier_costs:
+  label: Renegotiate supplier costs or raise prices
+  owner: purchasing
+  description: Product cost is the main reason the margin fell.
+review_discounts:
+  label: Review discount depth and promotion calendar
+  owner: marketing
+  description: Deeper or more frequent discounts lowered net revenue per order.
+review_marketplace_fees:
+  label: Review marketplace fees (FBA size tiers, referral categories)
+  owner: ecommerce
+  description: Amazon commission and fulfilment fees take a growing share of revenue.
+review_shipping:
+  label: Review 3PL rates and the free-shipping threshold
+  owner: operations
+  description: Net shipping cost takes a growing share of revenue.
+review_payment_fees:
+  label: Review payment provider pricing
+  owner: finance
+  description: Payment fees take a growing share of revenue.
+fix_data_source:
+  label: Fix the data at its source
+  owner: data
+  description: A known data problem distorts reported numbers until it is fixed upstream.
+monitor:
+  label: Monitor, no action yet
+  owner: finance
+  description: Worth watching, not yet worth acting on.

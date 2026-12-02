@@ -154,6 +154,23 @@ python evals/run_evals.py                             # 10 core questions coveri
 python evals/run_evals.py --set all                   # all 30 questions
 ```
 
+### Report page: answer, root cause, action
+
+```bash
+streamlit run app/report_page.py
+```
+
+A month view on the verified marts, read live from BigQuery: net revenue, CM3, CM3 margin, MER and actual
+vs platform ROAS, then every problem above the thresholds with its root cause and one action from a fixed
+catalog (`app/actions.yml`), plus the Data Trust Audit findings. Rules are deterministic and tested
+(`app/insights.py`):
+
+| Problem | Root cause the page shows | Action |
+|---|---|---|
+| Campaign ROAS below 80% of the account | its orders vs the account average, and what the platform claims | cut or pause budget |
+| Platform claims > 120% of warehouse revenue | reported vs actual ROAS | decide on warehouse ROAS |
+| Channel CM2 margin > 1.5 pp below its 6-month average | the cost share that grew most: discounts, COGS, shipping, payment or marketplace fees | the matching action (e.g. renegotiate supplier costs) |
+
 ## Metric definitions
 
 See [docs/data_model.md](docs/data_model.md). In short:
@@ -175,7 +192,8 @@ cm3 = cm2 - ad_spend
 - [x] **Week 3a:** analyst tools and MCP server (`search_semantic`, `query_metrics`, `mart_sql`), 30-question
       evaluation set from ground truth, eval runner (raw tables vs semantic layer)
 - [x] **Week 3b:** evaluation run: semantic layer 30/30, raw tables 11/30
-- [ ] **Week 4:** report page with root cause and recommended action, case study write-up and demo video
+- [x] **Week 4a:** report page with root cause and recommended action
+- [ ] **Week 4b:** case study write-up and demo video
 
 ## Design principles
 

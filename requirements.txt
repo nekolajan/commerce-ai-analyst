@@ -9,3 +9,4 @@ dbt-bigquery>=1.9
 dbt-metricflow>=0.16
 mcp>=1.10
 anthropic>=0.40
+streamlit>=1.40
