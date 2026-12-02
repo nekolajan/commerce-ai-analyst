@@ -23,6 +23,9 @@ models:
     marts:
       +schema: marts
       +materialized: table
+    semantic:
+      +schema: marts
+      +materialized: table
     audit:
       +schema: audit
       +materialized: view

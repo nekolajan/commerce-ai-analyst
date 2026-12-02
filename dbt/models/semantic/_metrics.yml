@@ -1,0 +1,172 @@
+version: 2
+
+# Approved metric definitions. Owners decide changes; descriptions say how to use each one.
+
+metrics:
+  # --- Revenue -------------------------------------------------------------------------
+  - name: orders
+    label: Orders
+    description: Number of orders across all channels (a wholesale invoice counts as one order).
+    type: simple
+    type_params: {measure: orders}
+    config: {meta: {owner: finance}}
+
+  - name: gross_revenue
+    label: Gross revenue
+    description: Item revenue before discounts and refunds, USD. Excludes shipping income and tax.
+    type: simple
+    type_params: {measure: gross_revenue}
+    config: {meta: {owner: finance}}
+
+  - name: net_revenue
+    label: Net revenue
+    description: >
+      Gross revenue minus discounts and refunds, USD. Refunds are attributed to the order date.
+      The default answer to "how much did we sell".
+    type: simple
+    type_params: {measure: net_revenue}
+    config: {meta: {owner: finance}}
+
+  - name: refund_rate
+    label: Refund rate
+    description: Refunds as a share of gross revenue.
+    type: ratio
+    type_params: {numerator: refunds, denominator: gross_revenue}
+    config: {meta: {owner: finance}}
+
+  - name: refunds
+    label: Refunds
+    description: Refunded item amounts, USD, attributed to the order date.
+    type: simple
+    type_params: {measure: refunds}
+    config: {meta: {owner: finance}}
+
+  - name: average_order_value
+    label: Average order value
+    description: Net revenue per order. Mixes channels; filter or group by channel for a fair comparison.
+    type: ratio
+    type_params: {numerator: net_revenue, denominator: orders}
+    config: {meta: {owner: finance}}
+
+  # --- Margin waterfall -----------------------------------------------------------------
+  - name: cogs
+    label: Cost of goods sold
+    description: Quantity x unit cost valid on the order date (never today's cost).
+    type: simple
+    type_params: {measure: cogs}
+    config: {meta: {owner: finance}}
+
+  - name: cm1
+    label: Contribution margin 1
+    description: Net revenue minus COGS. Product margin.
+    type: simple
+    type_params: {measure: cm1}
+    config: {meta: {owner: finance}}
+
+  - name: cm2
+    label: Contribution margin 2
+    description: >
+      CM1 plus shipping income, minus shipping cost, payment fees and marketplace fees.
+      Margin after fulfilment and channel costs.
+    type: simple
+    type_params: {measure: cm2}
+    config: {meta: {owner: finance}}
+
+  - name: ad_spend
+    label: Ad spend
+    description: Meta + Google spend, USD. Allocated to the webshop channel.
+    type: simple
+    type_params: {measure: ad_spend}
+    config: {meta: {owner: marketing}}
+
+  - name: cm3
+    label: Contribution margin 3
+    description: >
+      CM2 minus ad spend. True profit contribution after marketing. The default answer to
+      "how much did we really earn".
+    type: simple
+    type_params: {measure: cm3}
+    config: {meta: {owner: finance}}
+
+  - name: cm1_margin
+    label: CM1 margin %
+    description: CM1 as a share of net revenue.
+    type: ratio
+    type_params: {numerator: cm1, denominator: net_revenue}
+    config: {meta: {owner: finance}}
+
+  - name: cm2_margin
+    label: CM2 margin %
+    description: CM2 as a share of net revenue.
+    type: ratio
+    type_params: {numerator: cm2, denominator: net_revenue}
+    config: {meta: {owner: finance}}
+
+  - name: cm3_margin
+    label: CM3 margin %
+    description: CM3 as a share of net revenue.
+    type: ratio
+    type_params: {numerator: cm3, denominator: net_revenue}
+    config: {meta: {owner: finance}}
+
+  - name: mer
+    label: Marketing efficiency ratio
+    description: Net revenue across all channels divided by total ad spend.
+    type: ratio
+    type_params: {numerator: net_revenue, denominator: ad_spend}
+    config: {meta: {owner: marketing}}
+
+  # --- Customers ------------------------------------------------------------------------
+  - name: unique_customers
+    label: Customers
+    description: Distinct webshop customers and wholesale accounts. Amazon orders carry no customer id.
+    type: simple
+    type_params: {measure: unique_customers}
+    config: {meta: {owner: marketing}}
+
+  # --- Advertising ----------------------------------------------------------------------
+  - name: campaign_spend
+    label: Campaign spend
+    description: Ad spend per platform and campaign, USD.
+    type: simple
+    type_params: {measure: campaign_spend}
+    config: {meta: {owner: marketing}}
+
+  - name: attributed_revenue
+    label: Attributed revenue (warehouse)
+    description: >
+      Revenue of webshop orders whose utm_campaign matches the campaign, same day.
+      Use this, not platform-reported revenue, to judge campaigns.
+    type: simple
+    type_params: {measure: attributed_revenue}
+    config: {meta: {owner: marketing}}
+
+  - name: platform_reported_revenue
+    label: Platform-reported revenue
+    description: >
+      Revenue the ad platform claims. Includes view-through and modelled conversions, so it is
+      higher than attributed revenue. Show only next to attributed revenue, never alone.
+    type: simple
+    type_params: {measure: platform_reported_revenue}
+    config: {meta: {owner: marketing}}
+
+  - name: roas
+    label: ROAS (warehouse)
+    description: Attributed revenue (warehouse) per dollar of campaign spend. The ROAS to use for decisions.
+    type: ratio
+    type_params: {numerator: attributed_revenue, denominator: campaign_spend}
+    config: {meta: {owner: marketing}}
+
+  - name: platform_roas
+    label: ROAS (platform-reported)
+    description: Platform-reported revenue per dollar of spend. Overstated; for comparison only.
+    type: ratio
+    type_params: {numerator: platform_reported_revenue, denominator: campaign_spend}
+    config: {meta: {owner: marketing}}
+
+  - name: attribution_over_claim
+    label: Attribution over-claim
+    description: Platform-reported revenue divided by attributed revenue. 1.0 means the platform is honest.
+    type: ratio
+    type_params: {numerator: platform_reported_revenue, denominator: attributed_revenue}
+    config: {meta: {owner: marketing}}

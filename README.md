@@ -76,6 +76,19 @@ python scripts/check_against_truth.py --project YOUR_PROJECT_ID
 `check_against_truth.py` compares every monthly metric per channel with the ground truth, and checks
 that the Data Trust Audit finds every planted problem with the right impact.
 
+### Semantic layer
+
+`dbt/models/semantic/` defines the business vocabulary in the dbt Semantic Layer (MetricFlow) format:
+three semantic models (channel margin per day, orders, ad performance) and 22 metrics such as
+`net_revenue`, `cm3`, `cm3_margin`, `mer`, `roas` vs `platform_roas` and `attribution_over_claim`,
+each with a description and an owner. The AI analyst starts from these definitions instead of
+writing SQL against raw tables.
+
+```bash
+cd dbt
+mf query --metrics net_revenue,cm3 --group-by metric_time__month,channel_day__channel
+```
+
 ### Data Trust Audit
 
 ```bash
@@ -102,7 +115,7 @@ cm3 = cm2 - ad_spend
 - [x] **Week 2a:** dbt models (staging → marts) for true margin per order and channel, checked against
       ground truth
 - [x] **Week 2b:** Data Trust Audit that detects and sizes every anomaly from raw data
-- [ ] **Week 2c:** metric definitions in a semantic layer
+- [x] **Week 2c:** semantic layer (dbt / MetricFlow): 22 approved metrics with owners and descriptions
 - [ ] **Week 3:** MCP gateway (`search_semantic`, `run_verified_query`, `guarded_sql`), evaluation suite:
       accuracy of an agent on raw tables vs through the semantic layer
 - [ ] **Week 4:** report page with root cause and recommended action, case study write-up and demo video
