@@ -1,0 +1,25 @@
+name: commerce_ai_analyst
+version: "0.1.0"
+config-version: 2
+profile: commerce_ai_analyst
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  reporting_timezone: "America/Los_Angeles"
+
+models:
+  commerce_ai_analyst:
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+    marts:
+      +schema: marts
+      +materialized: table

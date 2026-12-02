@@ -57,6 +57,24 @@ pytest tests/                         # raw data processed correctly == ground t
 The dataset is deterministic (seed in `generator/config.yaml`). Ground truth is for evaluation only:
 it is never loaded where the agent can see it.
 
+### Load to BigQuery and build the warehouse
+
+```bash
+gcloud auth application-default login
+python scripts/load_bigquery.py --project YOUR_PROJECT_ID     # raw.* tables, all STRING
+cp dbt/profiles.yml.example dbt/profiles.yml                  # set your project ID
+cd dbt && dbt build --profiles-dir . && cd ..                 # staging -> intermediate -> marts + tests
+python scripts/check_against_truth.py --project YOUR_PROJECT_ID
+```
+
+| Layer | Dataset | What happens |
+|---|---|---|
+| Staging | `staging` | typing, deduplication (E1), reporting-timezone dates (E4), contract currency (E3) |
+| Intermediate | `intermediate` | one row per order per channel with every margin component in USD (E2, E6) |
+| Marts | `marts` | `fct_order_margin`, `fct_channel_margin_daily` (CM3), `fct_ad_attribution_daily` (E5) |
+
+`check_against_truth.py` compares every monthly metric per channel with the ground truth.
+
 ## Metric definitions
 
 See [docs/data_model.md](docs/data_model.md). In short:
@@ -71,8 +89,9 @@ cm3 = cm2 - ad_spend
 ## Roadmap
 
 - [x] **Week 1:** synthetic data generator with six planted anomalies and ground truth
-- [ ] **Week 2:** dbt models (staging → gold) for true margin per order and channel, metric definitions in a
-      semantic layer, reconciliation audit (platform-reported vs warehouse)
+- [x] **Week 2a:** dbt models (staging → marts) for true margin per order and channel, checked against
+      ground truth
+- [ ] **Week 2b:** metric definitions in a semantic layer, Data Trust Audit that detects every anomaly
 - [ ] **Week 3:** MCP gateway (`search_semantic`, `run_verified_query`, `guarded_sql`), evaluation suite:
       accuracy of an agent on raw tables vs through the semantic layer
 - [ ] **Week 4:** report page with root cause and recommended action, case study write-up and demo video

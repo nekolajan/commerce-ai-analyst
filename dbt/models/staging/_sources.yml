@@ -1,0 +1,26 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Raw exports from the source systems, loaded by scripts/load_bigquery.py.
+      Every column is STRING; typing and cleaning happen in staging.
+    tables:
+      - name: shopify__orders
+        description: Webshop orders. Contains duplicates from webhook retries (E1).
+      - name: shopify__order_lines
+      - name: shopify__refunds
+      - name: shopify__customers
+      - name: stripe__charges
+      - name: amazon__settlements
+        description: Amazon settlement report lines (orders, refunds, fees), in marketplace currency.
+      - name: netsuite__invoice_lines
+        description: Wholesale invoice lines. Some CAD/GBP invoices are labelled USD (E3).
+      - name: netsuite__customers
+      - name: erp__products
+        description: Product master. current_unit_cost is today's cost only (E6).
+      - name: erp__product_costs
+      - name: tpl__shipments
+      - name: meta_ads__campaign_daily
+      - name: google_ads__campaign_daily
+      - name: reference__fx_rates

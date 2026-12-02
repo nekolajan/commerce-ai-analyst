@@ -1,0 +1,53 @@
+version: 2
+
+models:
+  - name: fct_order_margin
+    description: >
+      One row per order across webshop, Amazon (US/CA/UK) and wholesale. Amounts in USD,
+      dates in America/Los_Angeles. Refunds are attributed to the original order. COGS uses the
+      unit cost valid on the order date. Ad spend is not allocated at order level; see
+      fct_channel_margin_daily for CM3.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: channel
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [webshop, amazon_us, amazon_ca, amazon_uk, wholesale]
+      - name: order_date
+        tests: [not_null]
+      - name: gross_revenue
+        description: Item revenue before discounts.
+      - name: net_revenue
+        description: gross_revenue - discounts - refunds.
+      - name: cogs
+        description: Quantity x historical unit cost.
+        tests: [not_null]
+      - name: cm1
+        description: net_revenue - cogs.
+      - name: cm2
+        description: cm1 + shipping_income - shipping_cost - payment_fees - marketplace_fees.
+
+  - name: fct_channel_margin_daily
+    description: >
+      One row per day and channel with every margin component and CM3 (after Meta + Google ad
+      spend, allocated to the webshop).
+    columns:
+      - name: date
+        tests: [not_null]
+      - name: channel
+        tests: [not_null]
+      - name: cm3
+        description: cm2 - ad_spend.
+
+  - name: fct_ad_attribution_daily
+    description: >
+      Platform-reported vs warehouse revenue per campaign and day. warehouse_revenue counts
+      webshop orders with a matching utm_campaign on the same day.
+    columns:
+      - name: platform_revenue
+        description: Revenue the ad platform claims (includes view-through and modelled conversions).
+      - name: warehouse_revenue
+        description: Revenue of UTM-matched orders, after discounts, before refunds.

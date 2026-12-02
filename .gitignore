@@ -8,3 +8,9 @@ __pycache__/
 # local secrets
 .env
 .DS_Store
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+logs/
+dbt/profiles.yml

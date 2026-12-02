@@ -26,8 +26,9 @@ All timestamps ending in `Z` are UTC. Ad platform dates are in the account timez
 - **Timezone:** America/Los_Angeles. Convert UTC timestamps before bucketing by day or month.
 - **Webshop:** recognised on the order date. Refunds are attributed back to the original order date.
   Refunded items are not restocked, so COGS is not reversed.
-- **Amazon:** recognised on the settlement `posted_date` (the settlement export has no order date).
-  Refunds on their own posted date. Marketplace fees = commission + FBA fees, net of commission refunds.
+- **Amazon:** recognised on the settlement `posted_date` of the order row (the settlement export has
+  no order date). Refunds are attributed back to the original order via `order_id`. Marketplace fees =
+  commission + FBA fees, net of commission refunds.
 - **Wholesale:** recognised on `invoice_date`, in the account's true currency.
 - **COGS:** quantity × unit cost valid on the recognition date (`erp/product_costs`).
 - **Ad spend:** Meta + Google, allocated to the webshop channel.

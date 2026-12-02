@@ -379,7 +379,8 @@ def simulate_amazon(w: World, rng):
                         # Amazon keeps 20% of the referral fee as a refund administration fee.
                         rows += [{**rb, "amount_type": "Principal", "amount": -principal},
                                  {**rb, "amount_type": "Commission", "amount": round(-commission * 0.8, 2)}]
-                        canon.append({"channel": f"amazon_{mk.lower()}", "date": ref_local.normalize(),
+                        # Truth attributes the refund back to the original order (same order_id).
+                        canon.append({"channel": f"amazon_{mk.lower()}", "date": posted_local.normalize(),
                                       "currency": cur, "gross": 0.0, "refund": principal,
                                       "fees": round(commission * 0.8, 2), "cogs_usd": 0.0,
                                       "cogs_current_usd": 0.0, "orders": 0})

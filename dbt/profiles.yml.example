@@ -1,0 +1,12 @@
+# Copy to ~/.dbt/profiles.yml (or keep next to dbt_project.yml and run with --profiles-dir .)
+commerce_ai_analyst:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth                  # uses: gcloud auth application-default login
+      project: ai-project-20260601
+      dataset: dbt_dev               # fallback dataset; models go to staging / intermediate / marts
+      location: EU                   # must match the raw dataset
+      threads: 4
+      job_execution_timeout_seconds: 300

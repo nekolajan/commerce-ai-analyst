@@ -83,3 +83,20 @@ def test_deterministic(data, tmp_path):
     a = (data / "ground_truth/summary.json").read_text()
     b = (tmp_path / "ground_truth/summary.json").read_text()
     assert a == b
+
+
+def test_amazon_net_revenue_matches_truth(data):
+    s = raw(data, "amazon/settlements")
+    fx = raw(data, "reference/fx_rates")
+    s["posted_date"] = pd.to_datetime(s["posted_date"], utc=True).dt.tz_convert(LA).dt.strftime("%Y-%m-%d")
+    orders = s[(s["transaction_type"] == "Order") & (s["amount_type"] == "Principal")]
+    order_date = orders.set_index("order_id")["posted_date"]
+    s["order_date"] = s["order_id"].map(order_date)                        # refunds -> order date
+    s = s.merge(fx, left_on=["order_date", "currency"], right_on=["date", "currency"])
+    s["usd"] = s["amount"] * s["usd_per_unit"]
+    principal = s[s["amount_type"] == "Principal"]
+    got = principal.groupby(principal["order_date"].str[:7] + "|amazon_" + principal["marketplace"].str.lower())["usd"].sum()
+    t = gt(data, "monthly_by_channel.csv")
+    t = t[t["channel"].str.startswith("amazon")]
+    t = t.set_index(t["month"] + "|" + t["channel"])["net_revenue"]
+    pd.testing.assert_series_equal(got.sort_index().round(2), t.sort_index().round(2), check_names=False, atol=0.05)

@@ -5,8 +5,8 @@ Definitions (also documented in docs/data_model.md):
 - Dates are in the company reporting timezone (America/Los_Angeles).
 - Webshop: revenue recognised on the order date; refunds are attributed back to the
   original order date; duplicates do not exist in the truth.
-- Amazon: recognised on the settlement posted date (order dates are not in the
-  settlement export); refunds on their own posted date.
+- Amazon: recognised on the settlement posted date of the order (order dates are not in
+  the settlement export); refunds are attributed back to the original order via order_id.
 - Wholesale: recognised on the invoice date, in the invoice's true currency.
 - Refunded webshop items are not restocked, so COGS is not reversed.
 - COGS uses the unit cost valid on the recognition date (product_costs history).

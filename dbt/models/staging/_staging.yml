@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: stg_shopify__orders
+    description: Deduplicated webshop orders (E1), with order_date in the reporting timezone (E4).
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+  - name: stg_shopify__order_lines
+    columns:
+      - name: line_item_id
+        tests: [unique, not_null]
+  - name: stg_netsuite__invoice_lines
+    description: Wholesale lines with the account's contract currency as `currency` (E3).
+    columns:
+      - name: currency
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [USD, CAD, GBP]
+  - name: stg_erp__product_costs
+    description: Unit cost history; join on sku and date between valid_from and valid_to (E6).
