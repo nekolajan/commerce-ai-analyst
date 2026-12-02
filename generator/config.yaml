@@ -1,0 +1,72 @@
+# Synthetic company: a US direct-to-consumer home & kitchen brand.
+# Sells through its own webshop (Shopify-like), Amazon (US, CA, UK) and
+# wholesale (B2B retailers in US, CA, UK). Advertises on Meta and Google.
+company:
+  name: "Hearth & Hollow"
+  reporting_currency: USD
+  reporting_timezone: America/Los_Angeles
+
+seed: 42
+start_date: "2025-01-01"
+end_date: "2026-11-30"
+
+catalog:
+  n_products: 150
+  categories: [cookware, kitchen_tools, storage, tableware, textiles, cleaning]
+  price_min: 8
+  price_max: 140
+  cost_ratio_min: 0.28
+  cost_ratio_max: 0.45
+
+webshop:
+  base_orders_per_day: 70
+  annual_growth: 0.25
+  free_shipping_threshold: 50
+  shipping_fee: 6.95
+  sales_tax_rate: 0.065
+  discount_order_share: 0.22        # share of orders using a discount code
+  refund_order_share: 0.06
+  payment_fee_pct: 0.029
+  payment_fee_fixed: 0.30
+  utm_mix: {meta: 0.35, google: 0.25, email: 0.12, organic: 0.18, direct: 0.10}
+
+amazon:
+  marketplaces:
+    US: {currency: USD, base_orders_per_day: 30}
+    CA: {currency: CAD, base_orders_per_day: 6}
+    UK: {currency: GBP, base_orders_per_day: 8}
+  referral_fee_pct: 0.15
+  refund_order_share: 0.04
+
+wholesale:
+  accounts: {US: 14, CA: 3, UK: 3}
+  wholesale_price_ratio: 0.5
+  avg_days_between_orders: 21
+  lines_min: 3
+  lines_max: 8
+  case_quantities: [6, 12, 18, 24, 36]
+  freight_cost_pct: 0.04
+
+ads:
+  ad_spend_share_of_webshop_revenue: 0.14
+  campaigns:
+    - {platform: meta,   name: META_Prospecting_Broad,     weight: 3.0, start: "2025-01-01", end: null,         cpc: 1.10}
+    - {platform: meta,   name: META_Retargeting_7d,        weight: 1.5, start: "2025-01-01", end: null,         cpc: 0.90}
+    - {platform: meta,   name: META_Advantage_Shopping,    weight: 2.0, start: "2025-06-01", end: null,         cpc: 1.00}
+    - {platform: meta,   name: META_UGC_Video,             weight: 1.0, start: "2025-03-01", end: "2026-02-28", cpc: 1.30}
+    - {platform: meta,   name: META_BFCM_2025,             weight: 4.0, start: "2025-11-15", end: "2025-12-05", cpc: 1.40}
+    - {platform: meta,   name: META_Spring_Launch_2026,    weight: 2.0, start: "2026-03-15", end: "2026-05-15", cpc: 1.20}
+    - {platform: google, name: GOOG_Brand_Search,          weight: 1.0, start: "2025-01-01", end: null,         cpc: 0.80}
+    - {platform: google, name: GOOG_NonBrand_Search,       weight: 2.0, start: "2025-01-01", end: null,         cpc: 1.80}
+    - {platform: google, name: GOOG_PMax_Shopping,         weight: 2.5, start: "2025-04-01", end: null,         cpc: 1.50}
+    - {platform: google, name: GOOG_YouTube_Demand,        weight: 1.0, start: "2025-09-01", end: null,         cpc: 0.60}
+  # How much revenue each platform claims relative to orders it actually drove (UTM-matched).
+  attribution_inflation: {meta: 1.40, google: 1.05}
+
+# Deliberate data problems. Each one is logged to ground_truth/anomalies.json.
+anomalies:
+  duplicate_order_share: 0.005          # E1: webhook retries duplicate webshop orders
+  currency_mislabel_from: "2026-03-01"  # E3: CAD/GBP wholesale invoices labelled USD after an ERP change
+  currency_mislabel_share: 0.6
+  # E2 (refunds in a later month), E4 (timezones), E5 (Meta over-attribution)
+  # and E6 (current vs historical product cost) arise from how the sources work.

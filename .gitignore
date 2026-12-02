@@ -1,0 +1,10 @@
+# generated data (reproducible with generator/generate.py)
+data/
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# local secrets
+.env
+.DS_Store

@@ -1,0 +1,85 @@
+# commerce-ai-analyst
+
+**An AI analyst for a multi-channel commerce business that answers from verified numbers, and proves it.**
+
+Most "chat with your data" demos skip the hard part: the data itself is wrong. Orders arrive twice,
+refunds land in the wrong month, an ERP mislabels currencies, timezones don't line up, and Meta claims
+40% more revenue than it drove. An AI agent on top of that data answers fluently and incorrectly.
+
+This project builds the whole chain on a realistic company and measures the result:
+
+1. **Unify:** raw exports from six source systems become one source of truth for *true margin per order
+   and channel*.
+2. **Trust:** a reconciliation audit finds the data problems before anyone (or any agent) uses the data.
+3. **AI analyst:** an agent answers through a semantic layer and verified queries via MCP, and an
+   evaluation suite measures its accuracy against known correct answers.
+
+## The company
+
+**Hearth & Hollow** (fictional) is a US home & kitchen brand selling through its own webshop, Amazon (US, CA,
+UK) and wholesale accounts in the US, Canada and the UK. It advertises on Meta and Google.
+Reporting currency USD, reporting timezone America/Los_Angeles. Jan 2025 to Nov 2026.
+
+| Source | Mimics | Tables |
+|---|---|---|
+| Webshop | Shopify | `shopify/orders`, `order_lines`, `refunds`, `customers` |
+| Payments | Stripe | `stripe/charges` |
+| Marketplace | Amazon settlement report | `amazon/settlements` |
+| Wholesale / ERP | NetSuite | `netsuite/invoice_lines`, `netsuite/customers` |
+| Product master | ERP | `erp/products`, `erp/product_costs` |
+| Fulfilment | 3PL invoices | `3pl/shipments` |
+| Advertising | Meta Ads, Google Ads | `meta_ads/campaign_daily`, `google_ads/campaign_daily` |
+| Reference | FX rates | `reference/fx_rates` |
+
+## Deliberate data problems
+
+The generator plants six problems that real commerce data has. Each is logged with its exact impact in
+`data/ground_truth/anomalies.json`.
+
+| ID | Problem | What goes wrong if you miss it |
+|---|---|---|
+| E1 | Duplicate webshop orders from webhook retries | Revenue and order counts inflated |
+| E2 | Refunds booked weeks after the order | Monthly net revenue shifts between months |
+| E3 | CAD/GBP wholesale invoices labelled USD after an ERP change | Wholesale revenue overstated |
+| E4 | UTC timestamps vs ad platforms in account timezone | Daily ROAS and spend/revenue joins misaligned |
+| E5 | Meta and Google over-claim attributed revenue | Marketing ROI overstated, budget misallocated |
+| E6 | Product master shows only the current unit cost | Historical COGS overstated, margin understated |
+
+## Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python generator/generate.py          # ~40 s, writes data/raw and data/ground_truth
+pytest tests/                         # raw data processed correctly == ground truth
+```
+
+The dataset is deterministic (seed in `generator/config.yaml`). Ground truth is for evaluation only:
+it is never loaded where the agent can see it.
+
+## Metric definitions
+
+See [docs/data_model.md](docs/data_model.md). In short:
+
+```
+net_revenue = gross_revenue - discounts - refunds
+cm1 = net_revenue - cogs
+cm2 = cm1 + shipping_income - shipping_cost - payment_fees - marketplace_fees
+cm3 = cm2 - ad_spend
+```
+
+## Roadmap
+
+- [x] **Week 1:** synthetic data generator with six planted anomalies and ground truth
+- [ ] **Week 2:** dbt models (staging → gold) for true margin per order and channel, metric definitions in a
+      semantic layer, reconciliation audit (platform-reported vs warehouse)
+- [ ] **Week 3:** MCP gateway (`search_semantic`, `run_verified_query`, `guarded_sql`), evaluation suite:
+      accuracy of an agent on raw tables vs through the semantic layer
+- [ ] **Week 4:** report page with root cause and recommended action, case study write-up and demo video
+
+## Design principles
+
+- **The model orchestrates and explains; tested code computes the numbers.**
+- **Agents start from approved metric definitions**, not from raw tables.
+- **Deterministic checks decide; AI review only advises.**
+- **Every answer is measurable** against a known correct value.
