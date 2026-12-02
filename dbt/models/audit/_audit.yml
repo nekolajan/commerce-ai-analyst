@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: audit_data_trust_report
+    description: >
+      Data Trust Audit: one row per data problem found in the raw sources, with how many records
+      are affected, the impact in USD and its size relative to net revenue. Built only from raw and
+      staging data, so it runs the same way on a client's warehouse.
+    columns:
+      - name: check_id
+        tests: [not_null]
+      - name: impact_usd
+        description: >
+          Money misstated if the problem is ignored (E1 inflated revenue, E2 revenue in the wrong
+          month, E3 overstated wholesale revenue, E4 revenue on the wrong day, E5 over-claimed
+          ad revenue, E6 overstated COGS).
+      - name: impact_type
+        description: >
+          misstatement = a total is wrong if the problem is ignored (E1, E3, E5, E6).
+          timing = totals are right but amounts land in the wrong day or month (E2, E4).
+      - name: severity
+        description: >
+          Misstatements: high >= 2% of net revenue, medium >= 0.2%, otherwise low.
+          Timing issues: medium.

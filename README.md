@@ -73,7 +73,17 @@ python scripts/check_against_truth.py --project YOUR_PROJECT_ID
 | Intermediate | `intermediate` | one row per order per channel with every margin component in USD (E2, E6) |
 | Marts | `marts` | `fct_order_margin`, `fct_channel_margin_daily` (CM3), `fct_ad_attribution_daily` (E5) |
 
-`check_against_truth.py` compares every monthly metric per channel with the ground truth.
+`check_against_truth.py` compares every monthly metric per channel with the ground truth, and checks
+that the Data Trust Audit finds every planted problem with the right impact.
+
+### Data Trust Audit
+
+```bash
+python scripts/audit_report.py --project YOUR_PROJECT_ID    # writes reports/data_trust_audit.md
+```
+
+dbt models in the `audit` dataset detect each data problem from the raw sources alone and size its
+impact in USD and as a share of net revenue. `reports/data_trust_audit.md` is the client-ready output.
 
 ## Metric definitions
 
@@ -91,7 +101,8 @@ cm3 = cm2 - ad_spend
 - [x] **Week 1:** synthetic data generator with six planted anomalies and ground truth
 - [x] **Week 2a:** dbt models (staging → marts) for true margin per order and channel, checked against
       ground truth
-- [ ] **Week 2b:** metric definitions in a semantic layer, Data Trust Audit that detects every anomaly
+- [x] **Week 2b:** Data Trust Audit that detects and sizes every anomaly from raw data
+- [ ] **Week 2c:** metric definitions in a semantic layer
 - [ ] **Week 3:** MCP gateway (`search_semantic`, `run_verified_query`, `guarded_sql`), evaluation suite:
       accuracy of an agent on raw tables vs through the semantic layer
 - [ ] **Week 4:** report page with root cause and recommended action, case study write-up and demo video
