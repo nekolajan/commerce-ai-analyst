@@ -69,3 +69,39 @@ def test_over_claiming_platform_is_flagged():
 def test_every_action_is_in_the_catalog():
     assert set(insights.COST_SHARES.values()) | {"reduce_campaign_budget", "judge_on_warehouse_roas",
                                                  "fix_data_source"} <= set(insights.ACTIONS)
+
+
+def product_lines(month_mix: dict, margins: dict) -> pd.DataFrame:
+    """month -> {sku: net_sales}; margins: (month, sku) or sku -> product margin."""
+    rows = []
+    for month, mix in month_mix.items():
+        for sku, ns in mix.items():
+            mg = margins.get((month, sku), margins.get(sku))
+            rows.append({"month": month, "channel": "wholesale", "sku": sku,
+                         "category": "storage" if sku.startswith("STO") else "textiles",
+                         "net_sales": ns, "cogs": ns * (1 - mg)})
+    return pd.DataFrame(rows)
+
+
+def test_mix_rate_adds_up_and_separates_causes():
+    base = {mo: {"TEX1": 70, "STO1": 30} for mo in MONTHS[:-1]}
+    lines = product_lines({**base, MONTHS[-1]: {"TEX1": 40, "STO1": 60}},
+                          {"TEX1": 0.30, "STO1": 0.10, (MONTHS[-1], "TEX1"): 0.28})
+    mr = insights.mix_rate(lines, "wholesale", MONTHS[-1], MONTHS[-7:-1])
+    assert abs(mr["mix"] + mr["rate"] - (mr["margin_now"] - mr["margin_before"])) < 1e-12
+    assert mr["mix"] < mr["rate"] < 0                       # mostly mix, a little unit cost
+    assert mr["categories"].index[0] == "storage"
+
+
+def test_cogs_drop_from_mix_gets_pricing_action():
+    rows = [channel_month(mo, "wholesale") for mo in MONTHS[:-1]]
+    rows.append(channel_month(MONTHS[-1], "wholesale", cogs=45000))
+    base = {mo: {"TEX1": 70, "STO1": 30} for mo in MONTHS[:-1]}
+    lines = product_lines({**base, MONTHS[-1]: {"TEX1": 40, "STO1": 60}}, {"TEX1": 0.30, "STO1": 0.10})
+    p = insights.margin_problems(insights.monthly(pd.DataFrame(rows)), MONTHS[-1], lines)
+    assert p[0]["action_id"] == "review_low_margin_products" and "product mix" in p[0]["root_cause"]
+    # same COGS jump caused by unit costs on an unchanged mix -> supplier costs
+    lines = product_lines({mo: {"TEX1": 70, "STO1": 30} for mo in MONTHS},
+                          {"TEX1": 0.30, "STO1": 0.10, (MONTHS[-1], "TEX1"): 0.22})
+    p = insights.margin_problems(insights.monthly(pd.DataFrame(rows)), MONTHS[-1], lines)
+    assert p[0]["action_id"] == "review_supplier_costs"

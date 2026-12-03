@@ -12,7 +12,7 @@ models:
       - name: impact_usd
         description: >
           Money misstated if the problem is ignored (E1 inflated revenue, E2 revenue in the wrong
-          month, E3 overstated wholesale revenue, E4 revenue on the wrong day, E5 over-claimed
+          month, E3 net overstatement of wholesale revenue (CAD over, GBP under), E4 revenue on the wrong day, E5 over-claimed
           ad revenue, E6 overstated COGS).
       - name: impact_type
         description: >
@@ -22,3 +22,21 @@ models:
         description: >
           Misstatements: high >= 2% of net revenue, medium >= 0.2%, otherwise low.
           Timing issues: medium.
+      - name: first_seen
+        description: First day the problem occurs in the sources (America/Los_Angeles).
+      - name: last_seen
+        description: Last day it occurs. Close to today means it is still happening.
+      - name: months_affected
+        description: Number of calendar months with at least one affected record.
+
+  - name: audit_issues_daily
+    description: >
+      Data Trust Audit by day: one row per check and day with affected records and USD impact.
+      Same rules as audit_data_trust_report and sums to it. Use for "since when", "is it still
+      happening" and "which months are affected" questions; aggregate by month for trends.
+    columns:
+      - name: check_id
+        tests: [not_null]
+      - name: date
+        tests: [not_null]
+

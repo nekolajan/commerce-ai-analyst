@@ -12,6 +12,10 @@ review_supplier_costs:
   label: Renegotiate supplier costs or raise prices
   owner: purchasing
   description: Product cost is the main reason the margin fell.
+review_low_margin_products:
+  label: Reprice low-margin products or set a minimum margin per product
+  owner: commercial
+  description: More revenue comes from products that earn little; the product mix, not cost inflation, lowered the margin.
 review_discounts:
   label: Review discount depth and promotion calendar
   owner: marketing

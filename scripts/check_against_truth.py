@@ -66,12 +66,35 @@ def main():
         print(f"{p:<18}{r.platform_revenue:>16,.0f}{r.warehouse_revenue:>18,.0f}{t:>14,.0f}"
               f"{r.platform_revenue / r.warehouse_revenue:>12.2f}x  {'OK' if ok else 'FAIL'}")
 
+    failed += check_product_lines(client, args)
     failed += check_audit(client, args)
 
     if failed:
         print(f"\nFAILED: {', '.join(failed)}")
         sys.exit(1)
     print("\nAll metrics match the ground truth.")
+
+
+def check_product_lines(client, args) -> list[str]:
+    """Product lines (fct_order_line_margin) must add up to the true monthly figures per channel."""
+    cols = ["gross_revenue", "discounts", "cogs"]
+    got = client.query(f"""
+        select format_date('%Y-%m', order_date) as month, channel,
+               {", ".join(f"sum({c}) as {c}" for c in cols)}
+        from `{args.project}.marts.fct_order_line_margin`
+        group by 1, 2
+    """).to_dataframe().set_index(["month", "channel"]).astype(float)
+    truth = pd.read_csv(Path(args.truth) / "monthly_by_channel.csv").set_index(["month", "channel"])[cols]
+    got, truth = got.align(truth, join="outer", fill_value=0)
+    print("\nProduct lines      lines total       truth total       max monthly diff")
+    failed = []
+    for c in cols:
+        mx = (got[c] - truth[c]).abs().max()
+        ok = mx <= args.tolerance
+        if not ok:
+            failed.append(f"lines_{c}")
+        print(f"{c:<18}{got[c].sum():>14,.2f}{truth[c].sum():>18,.2f}{mx:>18,.2f}  {'OK' if ok else 'FAIL'}")
+    return failed
 
 
 def check_audit(client, args) -> list[str]:

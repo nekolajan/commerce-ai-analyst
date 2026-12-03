@@ -51,3 +51,29 @@ models:
         description: Revenue the ad platform claims (includes view-through and modelled conversions).
       - name: warehouse_revenue
         description: Revenue of UTM-matched orders, after discounts, before refunds.
+
+  - name: fct_order_line_margin
+    description: >
+      One row per order line (product) across webshop, Amazon and wholesale. Product-level gross
+      revenue, discounts, COGS and product margin in USD, dates in America/Los_Angeles. Refunds,
+      shipping and fees stay at order level (fct_order_margin), so product_margin is before refunds.
+      Use for product mix, category and SKU questions.
+    columns:
+      - name: line_id
+        tests: [unique, not_null]
+      - name: order_id
+        tests: [not_null]
+      - name: channel
+        tests: [not_null]
+      - name: sku
+        tests: [not_null]
+      - name: category
+        description: cookware, textiles, tableware, storage, cleaning or kitchen_tools.
+        tests: [not_null]
+      - name: net_sales
+        description: gross_revenue - discounts (before refunds).
+      - name: cogs
+        description: Quantity x unit cost valid on the order date.
+        tests: [not_null]
+      - name: product_margin
+        description: net_sales - cogs.

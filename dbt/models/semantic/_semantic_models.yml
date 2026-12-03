@@ -114,3 +114,40 @@ semantic_models:
          description: "Revenue the ad platform claims, including view-through and modelled conversions."}
       - {name: attributed_revenue, agg: sum, expr: warehouse_revenue,
          description: "Revenue of webshop orders whose utm_campaign matches the campaign, same day."}
+
+  - name: order_lines
+    description: >
+      One row per order line (product) across all channels. Use for product, SKU and category
+      questions: product mix, which products sell, product margin. Product margin is net sales
+      minus COGS, before refunds, shipping and fees (those exist only at order level).
+    model: ref('fct_order_line_margin')
+    defaults:
+      agg_time_dimension: order_date
+    entities:
+      - name: order_line
+        type: primary
+        expr: line_id
+      - name: order
+        type: foreign
+        expr: order_id
+    dimensions:
+      - name: order_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: channel
+        type: categorical
+        description: webshop, amazon_us, amazon_ca, amazon_uk or wholesale.
+      - name: sku
+        type: categorical
+      - name: product_title
+        type: categorical
+      - name: category
+        type: categorical
+        description: cookware, textiles, tableware, storage, cleaning or kitchen_tools.
+    measures:
+      - {name: units, agg: sum, expr: quantity}
+      - {name: line_net_sales, agg: sum, expr: net_sales, description: "Gross revenue minus discounts, before refunds."}
+      - {name: line_cogs, agg: sum, expr: cogs}
+      - {name: line_product_margin, agg: sum, expr: product_margin}
+

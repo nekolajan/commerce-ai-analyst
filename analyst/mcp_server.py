@@ -28,9 +28,11 @@ server = Server(
     instructions=(
         "You are the analyst for Hearth & Hollow, a US home & kitchen brand (webshop, Amazon US/CA/UK, "
         "wholesale). Always start with search_semantic, answer with query_metrics, and use mart_sql only "
-        "for drill-downs the metrics cannot express. Amounts are USD, dates America/Los_Angeles. "
+        "for drill-downs the metrics cannot express (product and SKU detail: marts.fct_order_line_margin). "
+        "Answer only from these tools; do not read files or other databases. Amounts are USD, dates America/Los_Angeles. "
         "Never present platform-reported ad revenue without attributed (warehouse) revenue next to it. "
-        "State which metric definition you used."),
+        "State which metric definition you used. To explain a change, compare the month with the average of "
+        "the previous 6 months (the same baseline as the report page) unless the user asks for another one."),
 )
 
 
@@ -55,14 +57,23 @@ def query_metrics(metrics: list[str], group_by: list[str] | None = None, where: 
 
 @server.tool()
 def mart_sql(sql: str) -> dict:
-    """Read-only SQL over the cleaned marts (marts.fct_order_margin, marts.fct_channel_margin_daily,
-    marts.fct_ad_attribution_daily). Max 200 rows, 2 GB scan limit, every query is logged."""
-    return tools.guarded_sql(sql, ["marts"], PROJECT, LOCATION, tool_name="mart_sql")
+    """Read-only SQL over the cleaned marts and the audit views. Max 200 rows, 2 GB scan limit,
+    every query is logged.
+
+    marts.fct_order_margin          one row per order, full margin waterfall
+    marts.fct_order_line_margin     one row per order line: sku, category, net_sales, cogs, product_margin
+    marts.fct_channel_margin_daily  per day and channel, incl. ad spend and CM3
+    marts.fct_ad_attribution_daily  per campaign and day: spend, platform vs warehouse revenue
+    audit.audit_data_trust_report   one row per data problem, with first_seen / last_seen
+    audit.audit_issues_daily        per problem and day: affected records and USD impact
+    """
+    return tools.guarded_sql(sql, ["marts", "audit"], PROJECT, LOCATION, tool_name="mart_sql")
 
 
 @server.tool()
 def data_trust_report() -> dict:
-    """Known data problems in the sources and their impact (Data Trust Audit)."""
+    """Known data problems in the sources: impact in USD, severity, first and last day seen.
+    For a breakdown by month use mart_sql on audit.audit_issues_daily."""
     return tools.guarded_sql("select * from audit.audit_data_trust_report order by check_id",
                              ["audit"], PROJECT, LOCATION, tool_name="data_trust_report")
 

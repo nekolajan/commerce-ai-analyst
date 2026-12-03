@@ -27,7 +27,7 @@ st.set_page_config(page_title="Hearth & Hollow: commercial health", layout="wide
 
 
 @st.cache_data(ttl=3600, show_spinner="Reading the marts...")
-def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     from google.cloud import bigquery
     client = bigquery.Client(project=PROJECT, location=LOCATION)
     q = lambda sql: client.query(sql).to_dataframe()  # noqa: E731
@@ -35,12 +35,16 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     ads = q(f"select date, platform, campaign_name, spend, platform_revenue, warehouse_revenue "
             f"from `{PROJECT}.marts.fct_ad_attribution_daily`")
     audit = q(f"select * from `{PROJECT}.audit.audit_data_trust_report`")
+    lines = q(f"select format_date('%Y-%m', order_date) as month, channel, sku, category, "
+              f"sum(net_sales) as net_sales, sum(cogs) as cogs "
+              f"from `{PROJECT}.marts.fct_order_line_margin` group by 1, 2, 3, 4")
+    lines[["net_sales", "cogs"]] = lines[["net_sales", "cogs"]].astype(float)
     for df in (daily, ads):
         for c in df.columns:
             if c not in ("date", "channel", "platform", "campaign_name"):
                 df[c] = df[c].astype(float)
     audit["impact_usd"] = audit["impact_usd"].astype(float)
-    return daily, ads, audit
+    return daily, ads, audit, lines
 
 
 def usd(x):
@@ -57,7 +61,7 @@ def delta(cur, prev, pct=True):
     return f"{(cur / prev - 1):+.1%}" if pct else f"{(cur - prev) * 100:+.1f} pp"
 
 
-daily, ads, audit = load()
+daily, ads, audit, lines = load()
 m = insights.monthly(daily)
 camp = insights.campaigns_monthly(ads)
 months = sorted(m["month"].unique())
@@ -88,7 +92,7 @@ cols[4].metric("ROAS (actual)", f"{cur['roas']:.2f}" if cur["roas"] else "–", 
 
 # --------------------------------------------------------------------------- cause -> action
 st.subheader("Problems, root cause and action")
-probs = insights.problems(m, camp, None, month)
+probs = insights.problems(m, camp, None, month, lines)
 if channels != CHANNELS:
     probs = probs[(probs["area"] != "margin") | probs["subject"].isin(channels)]
 if probs.empty:
@@ -106,7 +110,8 @@ st.caption(
     f"Rules: campaigns with ≥ ${insights.CAMPAIGN_MIN_SPEND:,} spend and ROAS below "
     f"{insights.CAMPAIGN_ROAS_FLOOR:.0%} of the account; platforms claiming more than "
     f"{insights.OVER_CLAIM_LIMIT:.0%} of warehouse revenue; channels whose CM2 margin is more than "
-    f"{insights.MARGIN_DROP_PP} pp below their previous {insights.TREND_MONTHS}-month average. "
+    f"{insights.MARGIN_DROP_PP} pp below their previous {insights.TREND_MONTHS}-month average "
+    "(a product-cost driven drop is split into product mix and unit margin). "
     "Every action comes from a fixed catalog (app/actions.yml).")
 
 # --------------------------------------------------------------------------- detail
@@ -136,10 +141,11 @@ st.dataframe(
     hide_index=True)
 
 with st.expander("Data Trust Audit: known problems in the source data"):
-    a = audit[["check_id", "check_name", "impact_type", "affected_records", "impact_usd", "severity"]].copy()
+    a = audit[["check_id", "check_name", "impact_type", "affected_records", "impact_usd", "severity",
+               "first_seen", "last_seen"]].copy()
     a["impact_usd"] = a["impact_usd"].map(usd)
     a["affected_records"] = a["affected_records"].map(lambda n: f"{int(n):,}")
-    a.columns = ["ID", "Problem", "Type", "Records affected", "Impact", "Severity"]
+    a.columns = ["ID", "Problem", "Type", "Records affected", "Impact", "Severity", "First seen", "Last seen"]
     st.dataframe(a, hide_index=True)
     st.caption("Whole period. The numbers on this page are already corrected for these problems in the dbt "
                "models; the action for each is to fix it at the source.")

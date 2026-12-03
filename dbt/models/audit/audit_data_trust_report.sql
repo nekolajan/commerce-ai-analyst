@@ -10,6 +10,13 @@ with checks as (
 
 base as (
     select sum(net_revenue) as net_revenue from {{ ref('fct_order_margin') }}
+),
+
+seen as (
+    select check_id, check_name, min(date) as first_seen, max(date) as last_seen,
+           count(distinct month) as months_affected
+    from {{ ref('audit_issues_daily') }}
+    group by 1, 2
 )
 
 select
@@ -28,7 +35,11 @@ select
         when safe_divide(abs(c.impact_usd), b.net_revenue) >= 0.002 then 'medium'
         else 'low'
     end                                                          as severity,
+    s.first_seen,
+    s.last_seen,
+    s.months_affected,
     c.finding,
     c.recommendation
 from checks c
 cross join base b
+left join seen s on s.check_id = c.check_id and s.check_name = c.check_name

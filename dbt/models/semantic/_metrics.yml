@@ -205,3 +205,44 @@ metrics:
     type: ratio
     type_params: {numerator: platform_reported_revenue, denominator: attributed_revenue}
     config: {meta: {owner: marketing}}
+
+  # --- Products -------------------------------------------------------------------------
+  - name: units_sold
+    label: Units sold
+    description: Units sold per product. Group by order_line__sku, order_line__category or order_line__channel.
+    type: simple
+    type_params: {measure: units}
+    config: {meta: {owner: commercial}}
+
+  - name: product_net_sales
+    label: Product net sales
+    description: >
+      Net sales per product (gross revenue minus discounts, before refunds), USD. For product mix:
+      group by order_line__category or order_line__sku. For total revenue use net_revenue instead.
+    type: simple
+    type_params: {measure: line_net_sales}
+    config: {meta: {owner: commercial}}
+
+  - name: product_cogs
+    label: Product COGS
+    description: COGS per product, at the unit cost valid on the order date, USD.
+    type: simple
+    type_params: {measure: line_cogs}
+    config: {meta: {owner: commercial}}
+
+  - name: product_margin
+    label: Product margin
+    description: Product net sales minus product COGS, USD, before refunds, shipping and fees.
+    type: simple
+    type_params: {measure: line_product_margin}
+    config: {meta: {owner: commercial}}
+
+  - name: product_margin_pct
+    label: Product margin %
+    description: >
+      Product margin as a share of product net sales. Explains margin changes by product mix:
+      compare categories or SKUs between periods.
+    type: ratio
+    type_params: {numerator: product_margin, denominator: product_net_sales}
+    config: {meta: {owner: commercial}}
+

@@ -128,8 +128,64 @@ def _cost_shares(x: pd.DataFrame) -> pd.Series:
     })
 
 
-def margin_problems(m: pd.DataFrame, month: str) -> list[dict]:
-    """CM2 margin of a channel clearly below its own recent average; the driver is the cost share that grew most."""
+def product_lines_monthly(lines: pd.DataFrame) -> pd.DataFrame:
+    """Net sales and COGS per month, channel, SKU and category from marts.fct_order_line_margin."""
+    d = lines.copy()
+    if "month" not in d:
+        d["month"] = pd.to_datetime(d["order_date"]).dt.strftime("%Y-%m")
+    return d.groupby(["month", "channel", "sku", "category"], as_index=False)[["net_sales", "cogs"]].sum()
+
+
+def mix_rate(lines: pd.DataFrame, channel: str, month: str, base_months: list[str]) -> dict | None:
+    """Split the change in product margin (net sales - COGS) into product mix and unit margin.
+
+    mix  = sum((share_now - share_before) * margin_before): more revenue from low-margin products.
+    rate = sum(share_now * (margin_now - margin_before)): the same products earn less (cost up, price flat).
+    The two add up exactly to the change. A product sold only now counts as mix at its current margin.
+    """
+    x = lines[(lines["channel"] == channel) & (lines["net_sales"] > 0)]
+    cur = x[x["month"] == month].groupby("sku")[["net_sales", "cogs"]].sum()
+    base = x[x["month"].isin(base_months)].groupby("sku")[["net_sales", "cogs"]].sum()
+    if cur.empty or base.empty:
+        return None
+    idx = cur.index.union(base.index)
+    w_cur = (cur["net_sales"] / cur["net_sales"].sum()).reindex(idx, fill_value=0.0)
+    w_base = (base["net_sales"] / base["net_sales"].sum()).reindex(idx, fill_value=0.0)
+    m_cur = (1 - cur["cogs"] / cur["net_sales"]).reindex(idx)
+    m_base = (1 - base["cogs"] / base["net_sales"]).reindex(idx).fillna(m_cur)
+    m_cur = m_cur.fillna(m_base)
+    mix = float(((w_cur - w_base) * m_base).sum())
+    rate = float((w_cur * (m_cur - m_base)).sum())
+
+    cur_c = x[x["month"] == month].groupby("category")[["net_sales", "cogs"]].sum()
+    base_c = x[x["month"].isin(base_months)].groupby("category")[["net_sales", "cogs"]].sum()
+    c = pd.DataFrame({
+        "share_now": cur_c["net_sales"] / cur_c["net_sales"].sum(),
+        "share_before": base_c["net_sales"] / base_c["net_sales"].sum(),
+        "margin_now": 1 - cur_c["cogs"] / cur_c["net_sales"],
+        "margin_before": 1 - base_c["cogs"] / base_c["net_sales"]}).fillna(0.0)
+    c["share_change"] = c["share_now"] - c["share_before"]
+    return {"margin_now": float(1 - cur["cogs"].sum() / cur["net_sales"].sum()),
+            "margin_before": float(1 - base["cogs"].sum() / base["net_sales"].sum()),
+            "mix": mix, "rate": rate, "categories": c.sort_values("share_change", ascending=False)}
+
+
+def _mix_rate_text(mr: dict) -> str:
+    grew = mr["categories"]
+    grew = grew[(grew["share_change"] >= 0.02) & (grew["margin_now"] < mr["margin_now"])].head(2)
+    detail = "; ".join(f"{cat} {r.share_now:.0%} of sales ({r.share_before:.0%} before) at {r.margin_now:.1%} margin"
+                       for cat, r in grew.iterrows())
+    return (f" Product margin {mr['margin_now']:.1%} vs {mr['margin_before']:.1%}: product mix "
+            f"{mr['mix'] * 100:+.1f} pp, unit cost vs price {mr['rate'] * 100:+.1f} pp."
+            + (f" More low-margin sales: {detail}." if detail else ""))
+
+
+def margin_problems(m: pd.DataFrame, month: str, lines: pd.DataFrame | None = None) -> list[dict]:
+    """CM2 margin of a channel clearly below its own recent average; the driver is the cost share that grew most.
+
+    When product cost drives the drop and product lines are available, the drop is split into product mix
+    and unit margin, so the action fits the cause: reprice low-margin products vs renegotiate supplier costs.
+    """
     months = sorted(m["month"].unique())
     i = months.index(month)
     if i < TREND_MONTHS:
@@ -149,13 +205,20 @@ def margin_problems(m: pd.DataFrame, month: str) -> list[dict]:
         delta = _cost_shares(cur) - _cost_shares(base)
         driver = delta.idxmax()
         lost = (base_margin - cur_margin) * cur["net_revenue"].sum()
+        action = COST_SHARES[driver]
+        cause = (f"Mainly {COST_LABELS[driver]}: {delta[driver] * 100:+.1f} pp of revenue "
+                 f"({', '.join(f'{COST_LABELS[k]} {v * 100:+.1f} pp' for k, v in delta.drop(driver).items() if abs(v) >= 0.001) or 'other costs stable'}).")
+        if driver == "cogs" and lines is not None:
+            mr = mix_rate(lines, ch, month, base_months)
+            if mr is not None:
+                cause += _mix_rate_text(mr)
+                if mr["mix"] < mr["rate"]:          # mix lowered the margin more than unit costs did
+                    action = "review_low_margin_products"
         out.append(_problem(
             "high" if drop_pp > 3 else "medium", "margin", ch,
             f"CM2 margin {cur_margin:.1%} vs {base_margin:.1%} average of the previous {TREND_MONTHS} months "
             f"({drop_pp:.1f} pp lower).",
-            f"Mainly {COST_LABELS[driver]}: {delta[driver] * 100:+.1f} pp of revenue "
-            f"({', '.join(f'{COST_LABELS[k]} {v * 100:+.1f} pp' for k, v in delta.drop(driver).items() if abs(v) >= 0.001) or 'other costs stable'}).",
-            COST_SHARES[driver], round(lost, 2)))
+            cause, action, round(lost, 2)))
     return out
 
 
@@ -169,8 +232,9 @@ def data_trust_problems(audit: pd.DataFrame) -> list[dict]:
     return out
 
 
-def problems(m: pd.DataFrame, camp: pd.DataFrame, audit: pd.DataFrame | None, month: str) -> pd.DataFrame:
-    rows = (margin_problems(m, month) + campaign_problems(camp, month) + attribution_problems(camp, month)
+def problems(m: pd.DataFrame, camp: pd.DataFrame, audit: pd.DataFrame | None, month: str,
+             lines: pd.DataFrame | None = None) -> pd.DataFrame:
+    rows = (margin_problems(m, month, lines) + campaign_problems(camp, month) + attribution_problems(camp, month)
             + (data_trust_problems(audit) if audit is not None else []))
     order = {"high": 0, "medium": 1, "low": 2}
     rows.sort(key=lambda r: (order[r["severity"]], -(r["impact_usd"] or 0)))

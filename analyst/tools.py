@@ -17,7 +17,9 @@ import csv
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -27,6 +29,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DBT_DIR = ROOT / "dbt"
 LOG_PATH = ROOT / "logs" / "analyst_queries.jsonl"
 MAX_ROWS = 200
+
+
+def _mf_binary() -> str:
+    """MetricFlow CLI from the same virtualenv; Claude Desktop starts servers with a minimal PATH."""
+    local = Path(sys.executable).parent / "mf"
+    return str(local) if local.exists() else (shutil.which("mf") or "mf")
+
+
 MAX_BYTES = 2 * 1024 ** 3          # dry-run cost guard: 2 GB scanned per query
 TIME_GRAINS = ["day", "week", "month", "quarter", "year"]
 FORBIDDEN = re.compile(
@@ -110,7 +120,7 @@ def query_metrics(metrics: list[str], group_by: list[str] | None = None, where: 
     """Query approved metrics through MetricFlow (dbt Semantic Layer)."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "result.csv"
-        cmd = ["mf", "query", "--metrics", ",".join(metrics)]
+        cmd = [_mf_binary(), "query", "--metrics", ",".join(metrics)]
         if group_by:
             cmd += ["--group-by", ",".join(group_by)]
         if where:
