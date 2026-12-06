@@ -206,6 +206,74 @@ metrics:
     type_params: {numerator: platform_reported_revenue, denominator: attributed_revenue}
     config: {meta: {owner: marketing}}
 
+  # --- Ad funnel ------------------------------------------------------------------------
+  - name: impressions
+    label: Impressions
+    description: Ad impressions per platform and campaign.
+    type: simple
+    type_params: {measure: impressions}
+    config: {meta: {owner: marketing}}
+
+  - name: clicks
+    label: Clicks
+    description: Ad clicks per platform and campaign.
+    type: simple
+    type_params: {measure: clicks}
+    config: {meta: {owner: marketing}}
+
+  - name: attributed_orders
+    label: Attributed orders (warehouse)
+    description: >
+      Webshop orders whose utm_campaign matches the campaign, same day. The conversions to use for
+      decisions; platform conversions are overstated.
+    type: simple
+    type_params: {measure: attributed_orders}
+    config: {meta: {owner: marketing}}
+
+  - name: platform_conversions
+    label: Platform-reported conversions
+    description: Conversions the ad platform claims. Overstated; show only next to attributed orders.
+    type: simple
+    type_params: {measure: platform_conversions}
+    config: {meta: {owner: marketing}}
+
+  - name: ctr
+    label: CTR (click-through rate)
+    description: Clicks per impression.
+    type: ratio
+    type_params: {numerator: clicks, denominator: impressions}
+    config: {meta: {owner: marketing}}
+
+  - name: conversion_rate
+    label: Conversion rate (warehouse, orders per click)
+    description: >
+      Attributed orders per click, the campaign conversion rate based on real orders. Not a site
+      conversion rate: there is no session data.
+    type: ratio
+    type_params: {numerator: attributed_orders, denominator: clicks}
+    config: {meta: {owner: marketing}}
+
+  - name: platform_conversion_rate
+    label: Conversion rate (platform-reported)
+    description: Platform-reported conversions per click. Overstated; for comparison only.
+    type: ratio
+    type_params: {numerator: platform_conversions, denominator: clicks}
+    config: {meta: {owner: marketing}}
+
+  - name: cpa
+    label: CPA (cost per acquisition, warehouse)
+    description: Campaign spend per attributed order, USD.
+    type: ratio
+    type_params: {numerator: campaign_spend, denominator: attributed_orders}
+    config: {meta: {owner: marketing}}
+
+  - name: cpc
+    label: CPC (cost per click)
+    description: Campaign spend per click, USD.
+    type: ratio
+    type_params: {numerator: campaign_spend, denominator: clicks}
+    config: {meta: {owner: marketing}}
+
   # --- Products -------------------------------------------------------------------------
   - name: units_sold
     label: Units sold

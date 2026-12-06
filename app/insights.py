@@ -15,7 +15,7 @@ ACTIONS = yaml.safe_load((Path(__file__).parent / "actions.yml").read_text())
 
 # Thresholds (business rules, documented on the page)
 CAMPAIGN_MIN_SPEND = 1500          # USD per month before a campaign is judged
-CAMPAIGN_ROAS_FLOOR = 0.80         # campaign ROAS below 80% of the account's ROAS that month
+CAMPAIGN_ROAS_FLOOR = 0.80         # fallback without margins: ROAS below 80% of the account's ROAS
 OVER_CLAIM_LIMIT = 1.20            # platform claims > 120% of warehouse revenue
 MARGIN_DROP_PP = 1.5               # CM2 margin down more than 1.5 percentage points
 TREND_MONTHS = 6                   # ... vs the average of the previous 6 months
@@ -43,14 +43,19 @@ def monthly(channel_daily: pd.DataFrame) -> pd.DataFrame:
 
 
 def campaigns_monthly(ads_daily: pd.DataFrame) -> pd.DataFrame:
-    """Spend, platform-reported and warehouse revenue per campaign and month."""
+    """Spend, funnel, platform-reported and warehouse revenue per campaign and month."""
     a = ads_daily.copy()
     a["month"] = pd.to_datetime(a["date"]).dt.strftime("%Y-%m")
+    funnel = [col for col in ("impressions", "clicks", "warehouse_orders", "platform_conversions") if col in a]
     c = a.groupby(["month", "platform", "campaign_name"], as_index=False)[
-        ["spend", "platform_revenue", "warehouse_revenue"]].sum()
+        ["spend", "platform_revenue", "warehouse_revenue"] + funnel].sum()
     c["platform_roas"] = c["platform_revenue"] / c["spend"]
     c["roas"] = c["warehouse_revenue"] / c["spend"]
     c["over_claim"] = c["platform_revenue"] / c["warehouse_revenue"]
+    if {"impressions", "clicks", "warehouse_orders"} <= set(funnel):
+        c["ctr"] = c["clicks"] / c["impressions"]
+        c["cvr"] = c["warehouse_orders"] / c["clicks"]
+        c["cpa"] = c["spend"] / c["warehouse_orders"]
     return c
 
 
@@ -79,15 +84,35 @@ def _problem(severity, area, subject, finding, root_cause, action_id, impact=Non
             "impact_usd": impact}
 
 
-def campaign_problems(camp: pd.DataFrame, month: str) -> list[dict]:
+def campaign_problems(camp: pd.DataFrame, month: str, m: pd.DataFrame | None = None) -> list[dict]:
+    """Campaigns that lose money once margins are counted.
+
+    Break-even ROAS = 1 / webshop CM2 margin: below it, the margin on the campaign's orders does not
+    cover its spend. Without margins (m is None) the fallback is ROAS below 80% of the account's ROAS.
+    """
     c = camp[camp["month"] == month]
     if c.empty:
         return []
     account_roas = c["warehouse_revenue"].sum() / c["spend"].sum()
+    web = m[(m["month"] == month) & (m["channel"] == "webshop")] if m is not None else pd.DataFrame()
+    margin = float(web["cm2"].sum() / web["net_revenue"].sum()) if not web.empty else None
     out = []
     for r in c[c["spend"] >= CAMPAIGN_MIN_SPEND].itertuples():
-        if r.roas < CAMPAIGN_ROAS_FLOOR * account_roas:
-            lost = r.spend * account_roas - r.warehouse_revenue
+        if margin:
+            break_even = 1 / margin
+            profit = r.warehouse_revenue * margin - r.spend
+            if profit >= 0:
+                continue
+            platform_view = (f" The platform reports ROAS {r.platform_roas:.2f}, which hides the loss."
+                             if r.platform_roas >= break_even else "")
+            out.append(_problem(
+                "high" if r.roas < 0.75 * break_even else "medium", "marketing", r.campaign_name,
+                f"ROAS {r.roas:.2f} vs break-even {break_even:.2f} (spend ${r.spend:,.0f}); "
+                f"the campaign loses ${-profit:,.0f} after margin.",
+                f"At a {margin:.1%} webshop CM2 margin, each ad dollar needs ${break_even:.2f} of revenue to pay back; "
+                f"this campaign brings ${r.roas:.2f}.{platform_view}",
+                "reduce_campaign_budget", round(-profit, 2)))
+        elif r.roas < CAMPAIGN_ROAS_FLOOR * account_roas:
             platform_view = (f" The platform reports ROAS {r.platform_roas:.2f}, which hides the gap."
                              if r.platform_roas >= CAMPAIGN_ROAS_FLOOR * account_roas else "")
             out.append(_problem(
@@ -95,7 +120,7 @@ def campaign_problems(camp: pd.DataFrame, month: str) -> list[dict]:
                 f"ROAS {r.roas:.2f} vs {account_roas:.2f} for the account (spend ${r.spend:,.0f}).",
                 f"Orders attributed to the campaign return {r.roas / account_roas:.0%} of the account average "
                 f"per dollar.{platform_view}",
-                "reduce_campaign_budget", round(lost, 2)))
+                "reduce_campaign_budget", round(r.spend * account_roas - r.warehouse_revenue, 2)))
     return out
 
 
@@ -234,7 +259,7 @@ def data_trust_problems(audit: pd.DataFrame) -> list[dict]:
 
 def problems(m: pd.DataFrame, camp: pd.DataFrame, audit: pd.DataFrame | None, month: str,
              lines: pd.DataFrame | None = None) -> pd.DataFrame:
-    rows = (margin_problems(m, month, lines) + campaign_problems(camp, month) + attribution_problems(camp, month)
+    rows = (margin_problems(m, month, lines) + campaign_problems(camp, month, m) + attribution_problems(camp, month)
             + (data_trust_problems(audit) if audit is not None else []))
     order = {"high": 0, "medium": 1, "low": 2}
     rows.sort(key=lambda r: (order[r["severity"]], -(r["impact_usd"] or 0)))

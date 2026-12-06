@@ -216,7 +216,8 @@ def simulate_webshop(w: World, rng):
             if src in ("meta", "google"):
                 pool = active[active["platform"] == src]
                 if len(pool):
-                    camp = rng.choice(pool["name"].values, p=(pool["weight"] / pool["weight"].sum()).values)
+                    share = pool["weight"] * pool["efficiency"]          # better campaigns win more orders
+                    camp = rng.choice(pool["name"].values, p=(share / share.sum()).values)
             orders.append({
                 "order_id": oid, "order_number": f"#{oid - 5_000_000_000_000 + 1000}",
                 "created_at_utc": utc_ts.iloc[k], "local_ts": local_ts.iloc[k], "customer_id": cust,
@@ -490,7 +491,7 @@ def simulate_ads(w: World, rng):
         total = daily_rev[day] * a["ad_spend_share_of_webshop_revenue"] * rng.uniform(0.9, 1.1)
         wts = active["weight"].values / active["weight"].sum()
         for (_, cp), wt in zip(active.iterrows(), wts):
-            spend = round(float(total * wt), 2)
+            spend = round(float(total * wt * rng.uniform(0.85, 1.15)), 2)   # campaigns pace differently
             clicks = int(spend / cp["cpc"] * rng.uniform(0.9, 1.1))
             true_rev, true_conv = 0.0, 0
             if (day, cp["name"]) in utm.index:
@@ -498,7 +499,7 @@ def simulate_ads(w: World, rng):
             infl = a["attribution_inflation"][cp["platform"]] * rng.uniform(0.95, 1.05)
             rows.append({"date": day.date(), "platform": cp["platform"], "account_timezone": LA,
                          "campaign_id": cp["campaign_id"], "campaign_name": cp["name"], "spend": spend,
-                         "impressions": int(clicks * rng.uniform(60, 120)), "clicks": clicks,
+                         "impressions": int(clicks / (cp["ctr"] * rng.uniform(0.85, 1.15))), "clicks": clicks,
                          "attributed_conversions": int(round(true_conv * infl)),
                          "attributed_revenue": round(float(true_rev * infl), 2),
                          "_true_utm_revenue": round(float(true_rev), 2)})

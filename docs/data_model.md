@@ -9,7 +9,7 @@ All timestamps ending in `Z` are UTC. Ad platform dates are in the account timez
 | `shopify/orders` | order (may repeat, see E1) | id, name, created_at, customer_id, currency, subtotal_price, total_discounts, total_shipping, total_tax, total_price, financial_status, discount_code, utm_source, utm_campaign, _ingested_at | `subtotal_price` is before discounts; tax is not revenue |
 | `shopify/order_lines` | order line | line_item_id, order_id, sku, quantity, price, total_discount | duplicated together with E1 orders |
 | `shopify/refunds` | refund | refund_id, order_id, created_at, amount, currency, line_sku | `line_sku` empty = full refund of items; shipping is never refunded |
-| `shopify/customers` | customer | id, email, country, created_at, accepts_marketing | |
+| `shopify/customers` | customer | id, email, country, created_at, accepts_marketing | e-mail is hashed in staging (`email_hash`), never passed on in clear text |
 | `stripe/charges` | charge | charge_id, order_id, created, amount, currency, fee | one charge per order; fees not returned on refunds |
 | `amazon/settlements` | settlement line | settlement_id, marketplace, currency, posted_date, order_id, sku, quantity, transaction_type, amount_type, amount | amounts in marketplace currency; fees negative |
 | `netsuite/invoice_lines` | invoice line | invoice_id, account_id, account_name, invoice_date, currency, sku, quantity, unit_price, line_amount, status | see E3 for `currency` |

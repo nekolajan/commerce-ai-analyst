@@ -3,7 +3,7 @@
 reduce_campaign_budget:
   label: Cut or pause the campaign budget
   owner: marketing
-  description: The campaign returns clearly less per dollar than the rest of the account.
+  description: The margin on the campaign's orders does not cover its spend (ROAS below break-even).
 judge_on_warehouse_roas:
   label: Make budget decisions on warehouse ROAS, not platform ROAS
   owner: marketing

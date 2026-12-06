@@ -40,13 +40,13 @@ Point at the row "E5 ad platform over-attribution: 0/3 vs 3/3".
 
 ## 5. Ask Claude (2:00–2:40) · Claude Desktop, new chat
 
-Type: *"Meta says our September 2026 ROAS was 6.7. What is the real number per campaign?"* Let the tool
+Type: *"Meta says our September 2026 ROAS was 6.8. What is the real number per campaign?"* Let the tool
 calls show (search_semantic → query_metrics), then the answer.
 
 > "This is the same analyst inside Claude, through MCP. I ask in plain English. Claude doesn't write SQL
 > against raw tables: it finds the approved ROAS definition, queries it, and tells me which one it used.
-> Meta claims forty percent more revenue than the orders show, so the real ROAS is about four point seven,
-> not six point seven. It can't see raw data and can't change anything, and every query is logged."
+> Meta claims forty percent more revenue than the orders show, so the real ROAS is about four point nine,
+> not six point eight. It can't see raw data and can't change anything, and every query is logged."
 
 Follow up: *"Why did wholesale margin drop in September 2026?"* → it should find higher product costs.
 Optional: *"Can I trust the wholesale revenue numbers?"* → data_trust_report, the currency issue.
@@ -54,12 +54,13 @@ Optional: *"Can I trust the wholesale revenue numbers?"* → data_trust_report, 
 ## 6. The report page (2:40–3:15) · Streamlit, September 2026
 
 > "And this is what management sees. The numbers come from the verified warehouse. Below them, every problem
-> with its root cause and one action. Meta reports a ROAS of six point seven, the orders show four point
-> eight, so budget decisions should use the real number. Wholesale margin fell three points, and the page
+> with its root cause and one action. Meta reports a ROAS of six point eight, the orders show four point
+> nine, so budget decisions should use the real number. And the YouTube campaign brings back about one point
+> seven dollars per ad dollar, below the break-even of about two point three, so it loses money after margin. Wholesale margin fell three points, and the page
 > shows why: not because suppliers got more expensive, but because the mix moved to storage and cleaning
 > products that earn very little. So the action is to reprice those products, not to renegotiate costs."
 
-Scroll to the campaign table: platform ROAS vs actual ROAS side by side.
+Scroll to the campaign table: CTR, conversion rate and CPA, then platform ROAS vs actual ROAS side by side.
 
 ## 7. Close (3:15–3:35) · README, "Architecture"
 

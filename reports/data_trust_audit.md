@@ -1,12 +1,12 @@
 # Data Trust Audit: Hearth & Hollow
 
-Period 2025-01-01 to 2026-11-30 · 104,915 orders · net revenue $7,750,923 · generated 2026-12-02
+Period 2025-01-01 to 2026-11-30 · 104,915 orders · net revenue $7,750,923 · generated 2026-12-06
 
 ## Summary
 
 **7 data problems found** (1 high, 6 medium, 0 low severity).
 
-- **$864,187 misstated:** totals that are wrong if the problems are ignored (inflated revenue, over-claimed ad revenue, overstated cost).
+- **$864,768 misstated:** totals that are wrong if the problems are ignored (inflated revenue, over-claimed ad revenue, overstated cost).
 - **$2,425,069 in the wrong period:** totals are right, but revenue lands on the wrong day or month, which distorts monthly results and daily ROAS.
 
 Each one changes a number that management uses to decide: revenue, margin or marketing budget.
@@ -17,8 +17,8 @@ Each one changes a number that management uses to decide: revenue, margin or mar
 | E2 | Refunds booked in a later month | timing | 2,529 (70.0%) | 166,014 | 2.14% | medium |
 | E3 | Wholesale invoices in the wrong currency | misstatement | 50 (7.7%) | 22,594 | 0.29% | medium |
 | E4 | UTC timestamps vs reporting timezone | timing | 30,732 (48.1%) | 2,259,054 | 29.15% | medium |
-| E5 | Ad platform over-attribution: Google | misstatement | 2,463 | 57,128 | 0.74% | medium |
-| E5 | Ad platform over-attribution: Meta | misstatement | 2,394 | 653,608 | 8.43% | high |
+| E5 | Ad platform over-attribution: Google | misstatement | 2,463 | 58,733 | 0.76% | medium |
+| E5 | Ad platform over-attribution: Meta | misstatement | 2,394 | 652,584 | 8.42% | high |
 | E6 | Current cost used for historical sales | misstatement | 48,465 (33.2%) | 106,255 | 1.37% | medium |
 
 ## Findings
@@ -37,7 +37,7 @@ Refunds arrive days or weeks after the order. Booking them by refund date instea
 
 ### E3: Wholesale invoices in the wrong currency
 
-CAD and GBP invoices are exported with currency USD while amounts stay in the local currency. Taken at face value, wholesale revenue is overstated.
+CAD and GBP invoices are exported with currency USD while amounts stay in the local currency. Taken at face value, CAD invoices overstate wholesale revenue by $30,042 and GBP invoices understate it by $7,448 (a pound is worth more than a dollar); impact_usd is the net overstatement.
 
 **Fix:** Use the account contract currency for conversion and fix the ERP export mapping.
 
@@ -49,13 +49,13 @@ Shop, payment and Amazon timestamps are UTC; ad platforms report in America/Los_
 
 ### E5: Ad platform over-attribution: Google
 
-Google claims 1.05x the revenue of the orders it drove (platform ROAS 4.05 vs actual 3.86).
+Google claims 1.05x the revenue of the orders it drove (platform ROAS 4.05 vs actual 3.85).
 
 **Fix:** Judge campaigns on warehouse revenue (UTM-matched orders), not on platform-reported conversions.
 
 ### E5: Ad platform over-attribution: Meta
 
-Meta claims 1.40x the revenue of the orders it drove (platform ROAS 6.43 vs actual 4.60).
+Meta claims 1.40x the revenue of the orders it drove (platform ROAS 6.43 vs actual 4.59).
 
 **Fix:** Judge campaigns on warehouse revenue (UTM-matched orders), not on platform-reported conversions.
 

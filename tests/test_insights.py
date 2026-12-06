@@ -52,6 +52,22 @@ def ads_frame():
     return insights.campaigns_monthly(pd.DataFrame(rows))
 
 
+def test_campaign_below_break_even_is_flagged_with_its_loss():
+    # webshop CM2 margin 40% -> break-even ROAS 2.5
+    m = insights.monthly(pd.DataFrame([channel_month("2026-08", "webshop", nr=100000, cogs=45000,
+                                                     ship_cost=10000, ship_inc=0, pay=5000)]))
+    rows = []
+    for name, spend, wh in [("PROFITABLE", 4000, 12000), ("LOSING", 4000, 8000), ("SMALL", 1000, 1000)]:
+        rows.append({"date": "2026-08-10", "platform": "google", "campaign_name": name, "spend": spend,
+                     "platform_revenue": wh * 1.05, "warehouse_revenue": wh, "impressions": 100000,
+                     "clicks": 2000, "warehouse_orders": 100, "platform_conversions": 105})
+    camp = insights.campaigns_monthly(pd.DataFrame(rows))
+    assert abs(camp.loc[camp.campaign_name == "LOSING", "cvr"].iloc[0] - 0.05) < 1e-9
+    p = insights.campaign_problems(camp, "2026-08", m)
+    assert [x["subject"] for x in p] == ["LOSING"]          # 8000 x 40% = 3200 < 4000 spend
+    assert p[0]["impact_usd"] == 800.0 and "break-even 2.50" in p[0]["finding"]
+
+
 def test_weak_campaign_is_flagged_with_budget_action():
     p = insights.campaign_problems(ads_frame(), "2026-08")
     assert [x["subject"] for x in p] == ["WEAK"]

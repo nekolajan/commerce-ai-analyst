@@ -32,7 +32,8 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     client = bigquery.Client(project=PROJECT, location=LOCATION)
     q = lambda sql: client.query(sql).to_dataframe()  # noqa: E731
     daily = q(f"select * from `{PROJECT}.marts.fct_channel_margin_daily`")
-    ads = q(f"select date, platform, campaign_name, spend, platform_revenue, warehouse_revenue "
+    ads = q(f"select date, platform, campaign_name, spend, impressions, clicks, warehouse_orders, "
+            f"platform_conversions, platform_revenue, warehouse_revenue "
             f"from `{PROJECT}.marts.fct_ad_attribution_daily`")
     audit = q(f"select * from `{PROJECT}.audit.audit_data_trust_report`")
     lines = q(f"select format_date('%Y-%m', order_date) as month, channel, sku, category, "
@@ -97,6 +98,12 @@ if channels != CHANNELS:
     probs = probs[(probs["area"] != "margin") | probs["subject"].isin(channels)]
 if probs.empty:
     st.success("No problems above the thresholds this month.")
+# What the USD figure on a card means depends on the problem type (default: the margin rules).
+IMPACT_LABELS = {
+    "reduce_campaign_budget": "lost after margin this month",
+    "judge_on_warehouse_roas": "revenue over-claimed by the platform",
+    "fix_data_source": "misstated in the sources",
+}
 for r in probs.itertuples():
     with st.container(border=True):
         icon = "🔴" if r.severity == "high" else "🟠"
@@ -104,11 +111,12 @@ for r in probs.itertuples():
         head.markdown(f"{icon} **{r.subject}** · {r.area} · {r.severity}")
         if r.impact_usd:
             impact.markdown(f"<div style='text-align:right'><b>{usd(r.impact_usd)}</b><br>"
-                            f"<small>at stake this month</small></div>", unsafe_allow_html=True)
+                            f"<small>{IMPACT_LABELS.get(r.action_id, 'margin lost vs the 6-month average')}</small></div>",
+                            unsafe_allow_html=True)
         st.markdown(f"{r.finding}  \n**Why:** {r.root_cause}  \n**Action:** {r.action} *(owner: {r.owner})*")
 st.caption(
-    f"Rules: campaigns with ≥ ${insights.CAMPAIGN_MIN_SPEND:,} spend and ROAS below "
-    f"{insights.CAMPAIGN_ROAS_FLOOR:.0%} of the account; platforms claiming more than "
+    f"Rules: campaigns with ≥ ${insights.CAMPAIGN_MIN_SPEND:,} spend whose ROAS is below break-even "
+    "(1 / webshop CM2 margin), i.e. they lose money after margin; platforms claiming more than "
     f"{insights.OVER_CLAIM_LIMIT:.0%} of warehouse revenue; channels whose CM2 margin is more than "
     f"{insights.MARGIN_DROP_PP} pp below their previous {insights.TREND_MONTHS}-month average "
     "(a product-cost driven drop is split into product mix and unit margin). "
@@ -133,11 +141,12 @@ with right:
 st.subheader("Campaigns: what the platform says vs what the orders show")
 c = camp[camp["month"] == month].sort_values("spend", ascending=False)
 st.dataframe(
-    c[["platform", "campaign_name", "spend", "platform_roas", "roas", "over_claim"]]
+    c[["platform", "campaign_name", "spend", "ctr", "cvr", "cpa", "platform_roas", "roas", "over_claim"]]
     .rename(columns={"platform": "Platform", "campaign_name": "Campaign", "spend": "Spend",
+                     "ctr": "CTR", "cvr": "CVR (orders / click)", "cpa": "CPA (actual)",
                      "platform_roas": "ROAS (platform)", "roas": "ROAS (actual)", "over_claim": "Over-claim"})
-    .style.format({"Spend": "${:,.0f}", "ROAS (platform)": "{:.2f}", "ROAS (actual)": "{:.2f}",
-                   "Over-claim": "{:.2f}x"}),
+    .style.format({"Spend": "${:,.0f}", "CTR": "{:.2%}", "CVR (orders / click)": "{:.1%}", "CPA (actual)": "${:,.2f}",
+                   "ROAS (platform)": "{:.2f}", "ROAS (actual)": "{:.2f}", "Over-claim": "{:.2f}x"}),
     hide_index=True)
 
 with st.expander("Data Trust Audit: known problems in the source data"):

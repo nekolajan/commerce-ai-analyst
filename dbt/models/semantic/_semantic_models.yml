@@ -109,7 +109,12 @@ semantic_models:
         type: categorical
     measures:
       - {name: campaign_spend, agg: sum, expr: spend}
+      - {name: impressions, agg: sum}
       - {name: clicks, agg: sum}
+      - {name: attributed_orders, agg: sum, expr: warehouse_orders,
+         description: "Webshop orders whose utm_campaign matches the campaign, same day."}
+      - {name: platform_conversions, agg: sum,
+         description: "Conversions the ad platform claims, including view-through and modelled ones."}
       - {name: platform_reported_revenue, agg: sum, expr: platform_revenue,
          description: "Revenue the ad platform claims, including view-through and modelled conversions."}
       - {name: attributed_revenue, agg: sum, expr: warehouse_revenue,

@@ -49,17 +49,19 @@ wholesale:
 
 ads:
   ad_spend_share_of_webshop_revenue: 0.14
+  # weight: share of budget and of paid orders; efficiency: how many orders a campaign drives
+  # relative to its budget (brand search and retargeting convert best, video worst); ctr: clicks / impressions.
   campaigns:
-    - {platform: meta,   name: META_Prospecting_Broad,     weight: 3.0, start: "2025-01-01", end: null,         cpc: 1.10}
-    - {platform: meta,   name: META_Retargeting_7d,        weight: 1.5, start: "2025-01-01", end: null,         cpc: 0.90}
-    - {platform: meta,   name: META_Advantage_Shopping,    weight: 2.0, start: "2025-06-01", end: null,         cpc: 1.00}
-    - {platform: meta,   name: META_UGC_Video,             weight: 1.0, start: "2025-03-01", end: "2026-02-28", cpc: 1.30}
-    - {platform: meta,   name: META_BFCM_2025,             weight: 4.0, start: "2025-11-15", end: "2025-12-05", cpc: 1.40}
-    - {platform: meta,   name: META_Spring_Launch_2026,    weight: 2.0, start: "2026-03-15", end: "2026-05-15", cpc: 1.20}
-    - {platform: google, name: GOOG_Brand_Search,          weight: 1.0, start: "2025-01-01", end: null,         cpc: 0.80}
-    - {platform: google, name: GOOG_NonBrand_Search,       weight: 2.0, start: "2025-01-01", end: null,         cpc: 1.80}
-    - {platform: google, name: GOOG_PMax_Shopping,         weight: 2.5, start: "2025-04-01", end: null,         cpc: 1.50}
-    - {platform: google, name: GOOG_YouTube_Demand,        weight: 1.0, start: "2025-09-01", end: null,         cpc: 0.60}
+    - {platform: meta,   name: META_Prospecting_Broad,     weight: 3.0, start: "2025-01-01", end: null,         cpc: 1.10, ctr: 0.009, efficiency: 0.9}
+    - {platform: meta,   name: META_Retargeting_7d,        weight: 1.5, start: "2025-01-01", end: null,         cpc: 0.90, ctr: 0.016, efficiency: 1.6}
+    - {platform: meta,   name: META_Advantage_Shopping,    weight: 2.0, start: "2025-06-01", end: null,         cpc: 1.00, ctr: 0.011, efficiency: 1.1}
+    - {platform: meta,   name: META_UGC_Video,             weight: 1.0, start: "2025-03-01", end: "2026-02-28", cpc: 1.30, ctr: 0.008, efficiency: 0.7}
+    - {platform: meta,   name: META_BFCM_2025,             weight: 4.0, start: "2025-11-15", end: "2025-12-05", cpc: 1.40, ctr: 0.014, efficiency: 1.3}
+    - {platform: meta,   name: META_Spring_Launch_2026,    weight: 2.0, start: "2026-03-15", end: "2026-05-15", cpc: 1.20, ctr: 0.01, efficiency: 0.9}
+    - {platform: google, name: GOOG_Brand_Search,          weight: 1.0, start: "2025-01-01", end: null,         cpc: 0.80, ctr: 0.06, efficiency: 2.2}
+    - {platform: google, name: GOOG_NonBrand_Search,       weight: 2.0, start: "2025-01-01", end: null,         cpc: 1.80, ctr: 0.03, efficiency: 1.0}
+    - {platform: google, name: GOOG_PMax_Shopping,         weight: 2.5, start: "2025-04-01", end: null,         cpc: 1.50, ctr: 0.012, efficiency: 1.0}
+    - {platform: google, name: GOOG_YouTube_Demand,        weight: 1.0, start: "2025-09-01", end: null,         cpc: 0.60, ctr: 0.004, efficiency: 0.45}
   # How much revenue each platform claims relative to orders it actually drove (UTM-matched).
   attribution_inflation: {meta: 1.40, google: 1.05}
 

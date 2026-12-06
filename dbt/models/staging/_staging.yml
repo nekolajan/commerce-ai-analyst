@@ -7,6 +7,9 @@ models:
       - name: order_id
         tests: [unique, not_null]
   - name: stg_shopify__order_lines
+    description: >
+      One line per (order_id, sku), deduplicated (E1). Duplicate lines get a new line_item_id, so the
+      dedupe guarantee is tested on (order_id, sku) in tests/assert_order_lines_unique_per_order_sku.sql.
     columns:
       - name: line_item_id
         tests: [unique, not_null]

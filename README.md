@@ -47,7 +47,7 @@ model.
 Also verified:
 - **Warehouse vs ground truth:** every monthly metric per channel matches to the cent.
 - **Data Trust Audit:** finds all six planted problems with the exact count and USD impact: $864k misstated
-  (Meta over-attribution alone $654k) and $2.4M booked in the wrong period.
+  (Meta over-attribution alone $653k) and $2.4M booked in the wrong period.
   See the client-ready report: [reports/data_trust_audit.md](reports/data_trust_audit.md).
 
 ## Architecture
@@ -83,7 +83,7 @@ Everything runs on BigQuery with dbt Core; the agent uses Claude through MCP; th
 | Data generator | [`generator/`](generator) | A US home & kitchen brand, Jan 2025 to Nov 2026: 64k webshop orders, 40k Amazon orders, 650 wholesale invoices, six planted data problems and the ground truth |
 | Warehouse | [`dbt/models/`](dbt/models) | staging → intermediate → marts (per order, per product line, per day); each data problem fixed where it belongs |
 | Data Trust Audit | [`dbt/models/audit/`](dbt/models/audit), [`scripts/audit_report.py`](scripts/audit_report.py) | detects every problem from raw data alone and writes a report for the client |
-| Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 27 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS...) with descriptions and owners |
+| Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 41 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS, CTR, conversion rate, CPA, product margin...) with descriptions and owners |
 | AI analyst | [`analyst/`](analyst) | `search_semantic`, `query_metrics` (MetricFlow), guarded read-only SQL; MCP server |
 | Evaluation | [`evals/`](evals) | 30 questions with computed answers; raw-tables agent vs semantic-layer agent |
 | Report page | [`app/`](app) | month view with every problem, its root cause and one action from a fixed catalog |
@@ -167,7 +167,7 @@ claude mcp add commerce-ai-analyst \
 Then ask in plain language, for example:
 
 - *Why did wholesale margin drop in September 2026?*
-- *Meta says our September 2026 ROAS was 6.7. What is the real number per campaign?*
+- *Meta says our September 2026 ROAS was 6.8. What is the real number per campaign?*
 - *Can I trust the wholesale revenue numbers? What is wrong in the sources?*
 
 Claude picks the approved metric, queries it, and says which definition it used. Every SQL query lands in
@@ -188,7 +188,7 @@ cm3 = cm2 - ad_spend
 
 | Problem | Root cause the page shows | Action |
 |---|---|---|
-| Campaign ROAS below 80% of the account | its orders vs the account average, and what the platform claims | cut or pause budget |
+| Campaign ROAS below break-even (1 / webshop CM2 margin), i.e. it loses money after margin | the loss in USD, and the platform's ROAS that hides it | cut or pause budget |
 | Platform claims > 120% of warehouse revenue | reported vs actual ROAS | decide on warehouse ROAS |
 | Channel CM2 margin > 1.5 pp below its 6-month average | the cost share that grew most: discounts, COGS, shipping, payment or marketplace fees. A COGS-driven drop is split into product mix and unit cost per SKU | the matching action: reprice low-margin products (mix) or renegotiate supplier costs (unit cost) |
 
