@@ -27,5 +27,5 @@ select
 from lines l
 join {{ ref('stg_reference__fx_rates') }} fx
     on fx.date = l.invoice_date and fx.currency = l.currency
-join {{ ref('stg_erp__product_costs') }} c
+left join {{ ref('stg_erp__product_costs') }} c     -- no cost -> cogs null -> not_null test fails
     on c.sku = l.sku and l.invoice_date between c.valid_from and c.valid_to

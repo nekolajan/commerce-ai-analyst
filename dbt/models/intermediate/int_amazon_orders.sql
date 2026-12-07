@@ -1,7 +1,9 @@
 -- One row per Amazon order, in USD.
 -- The settlement export has no order date: the order is recognised on the posted date of its
 -- Order rows, and refunds are attributed back to the order via order_id (E2).
--- Amounts are converted at the rate of the order date.
+-- Amounts are converted at the rate of the order date. COGS is summed per SKU, so orders with
+-- several products are costed correctly. Simplification: the order date is the settlement posted
+-- date; with Amazon's Orders report, purchase-date would be used instead (a day or two earlier).
 with settlements as (
     select * from {{ ref('stg_amazon__settlements') }}
 ),
@@ -11,11 +13,25 @@ orders as (
         order_id,
         any_value(channel)  as channel,
         any_value(currency) as currency,
-        min(posted_date)    as order_date,
-        any_value(sku)      as sku,
-        sum(quantity)       as quantity
+        min(posted_date)    as order_date
     from settlements
     where transaction_type = 'Order' and amount_type = 'Principal'
+    group by 1
+),
+
+cogs as (
+    select
+        p.order_id,
+        sum(p.quantity * c.unit_cost) as cogs
+    from (
+        select order_id, sku, sum(quantity) as quantity
+        from settlements
+        where transaction_type = 'Order' and amount_type = 'Principal'
+        group by 1, 2
+    ) p
+    join orders o using (order_id)
+    join {{ ref('stg_erp__product_costs') }} c
+        on c.sku = p.sku and o.order_date between c.valid_from and c.valid_to
     group by 1
 ),
 
@@ -39,7 +55,7 @@ select
     a.gross_local * fx.usd_per_unit         as gross_revenue,
     cast(0 as numeric)                      as discounts,
     a.refunds_local * fx.usd_per_unit       as refunds,
-    o.quantity * c.unit_cost                as cogs,
+    coalesce(cg.cogs, 0)                    as cogs,
     cast(0 as numeric)                      as shipping_income,
     cast(0 as numeric)                      as shipping_cost,
     cast(0 as numeric)                      as payment_fees,
@@ -48,5 +64,4 @@ from orders o
 join amounts a using (order_id)
 join {{ ref('stg_reference__fx_rates') }} fx
     on fx.date = o.order_date and fx.currency = o.currency
-join {{ ref('stg_erp__product_costs') }} c
-    on c.sku = o.sku and o.order_date between c.valid_from and c.valid_to
+left join cogs cg using (order_id)

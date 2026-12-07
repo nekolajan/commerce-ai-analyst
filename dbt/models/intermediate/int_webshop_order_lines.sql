@@ -18,7 +18,7 @@ select
     l.quantity,
     l.quantity * l.unit_price                                   as gross_revenue,
     l.discount                                                  as discounts,
-    coalesce(l.quantity * c.unit_cost, 0)                       as cogs
+    l.quantity * c.unit_cost                                    as cogs   -- null if no cost: not_null test fails
 from lines l
 join orders o using (order_id)
 left join {{ ref('stg_erp__product_costs') }} c

@@ -90,7 +90,9 @@ models:
       - name: net_sales
         description: gross_revenue - discounts (before refunds).
       - name: cogs
-        description: Quantity x unit cost valid on the order date.
+        description: >
+          Quantity x unit cost valid on the order date. Null when the product has no cost for that
+          date, so the not_null test is the alarm for a missing cost (orders keep their revenue).
         tests: [not_null]
       - name: product_margin
         description: net_sales - cogs.

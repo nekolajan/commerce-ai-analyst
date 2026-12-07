@@ -36,5 +36,5 @@ from principal p
 join order_dates d using (order_id)
 join {{ ref('stg_reference__fx_rates') }} fx
     on fx.date = d.order_date and fx.currency = p.currency
-join {{ ref('stg_erp__product_costs') }} c
+left join {{ ref('stg_erp__product_costs') }} c     -- no cost -> cogs null -> not_null test fails
     on c.sku = p.sku and d.order_date between c.valid_from and c.valid_to

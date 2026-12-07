@@ -13,7 +13,7 @@ costed as (
         l.line_amount,
         l.quantity * c.unit_cost as line_cogs
     from lines l
-    join {{ ref('stg_erp__product_costs') }} c
+    left join {{ ref('stg_erp__product_costs') }} c        -- keep the revenue even without a cost
         on c.sku = l.sku and l.invoice_date between c.valid_from and c.valid_to
 ),
 
@@ -24,7 +24,7 @@ invoices as (
         any_value(invoice_date) as invoice_date,
         any_value(currency)     as currency,
         sum(line_amount)        as gross_local,
-        sum(line_cogs)          as cogs
+        coalesce(sum(line_cogs), 0) as cogs
     from costed
     group by 1
 ),
