@@ -23,4 +23,7 @@ models:
               arguments:
                 values: [USD, CAD, GBP]
   - name: stg_erp__product_costs
-    description: Unit cost history; join on sku and date between valid_from and valid_to (E6).
+    description: >
+      Unit cost history; join on sku and date between valid_from and valid_to (E6). Periods must
+      follow each other without gaps or overlaps, tested in
+      tests/assert_product_cost_history_is_continuous.sql.

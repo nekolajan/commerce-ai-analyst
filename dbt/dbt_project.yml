@@ -23,9 +23,13 @@ models:
     marts:
       +schema: marts
       +materialized: table
+      # Write model and column descriptions from the YAML files into BigQuery, so people in the
+      # BigQuery console and AI agents reading table metadata see the same definitions.
+      +persist_docs: {relation: true, columns: true}
     semantic:
       +schema: marts
       +materialized: table
     audit:
       +schema: audit
       +materialized: view
+      +persist_docs: {relation: true, columns: true}

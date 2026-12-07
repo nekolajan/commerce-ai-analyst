@@ -33,7 +33,8 @@ models:
   - name: fct_channel_margin_daily
     description: >
       One row per day and channel with every margin component and CM3 (after Meta + Google ad
-      spend, allocated to the webshop).
+      spend, allocated to the webshop). Grain tested in
+      tests/assert_channel_margin_daily_one_row_per_day_channel.sql.
     columns:
       - name: date
         tests: [not_null]
@@ -45,8 +46,24 @@ models:
   - name: fct_ad_attribution_daily
     description: >
       Platform-reported vs warehouse revenue per campaign and day. warehouse_revenue counts
-      webshop orders with a matching utm_campaign on the same day.
+      webshop orders with a matching utm_campaign on the same day. Grain (one row per day and
+      campaign) tested in tests/assert_ad_attribution_one_row_per_day_campaign.sql.
     columns:
+      - name: date
+        tests: [not_null]
+      - name: platform
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [meta, google]
+      - name: campaign_id
+        tests: [not_null]
+      - name: spend
+        description: Ad spend, USD, as reported by the platform.
+        tests: [not_null]
+      - name: warehouse_orders
+        description: Webshop orders whose utm_campaign matches the campaign, same day.
       - name: platform_revenue
         description: Revenue the ad platform claims (includes view-through and modelled conversions).
       - name: warehouse_revenue
