@@ -206,6 +206,77 @@ metrics:
     type_params: {numerator: platform_reported_revenue, denominator: attributed_revenue}
     config: {meta: {owner: marketing}}
 
+  # --- Customers (webshop) --------------------------------------------------------------
+  - name: webshop_orders
+    label: Webshop orders
+    description: Number of webshop orders.
+    type: simple
+    type_params: {measure: webshop_orders}
+    config: {meta: {owner: marketing}}
+
+  - name: webshop_net_revenue
+    label: Webshop net revenue
+    description: Net revenue of the webshop channel, USD.
+    type: simple
+    type_params: {measure: webshop_net_revenue}
+    config: {meta: {owner: marketing}}
+
+  - name: aov
+    label: Average order value (webshop)
+    description: >
+      Webshop net revenue per webshop order, USD. Webshop only, because a wholesale invoice is a
+      much larger "order" and would distort the average.
+    type: ratio
+    type_params: {numerator: webshop_net_revenue, denominator: webshop_orders}
+    config: {meta: {owner: marketing}}
+
+  - name: new_customers
+    label: New customers
+    description: >
+      Customers placing their first webshop order. "New" = first order since the data starts (Jan 2025),
+      so the first months overstate new customers.
+    type: simple
+    type_params: {measure: new_customers}
+    config: {meta: {owner: marketing}}
+
+  - name: returning_orders
+    label: Returning customer orders
+    description: Webshop orders from customers who bought before.
+    type: simple
+    type_params: {measure: returning_orders}
+    config: {meta: {owner: marketing}}
+
+  - name: new_customer_revenue
+    label: New customer revenue
+    description: Net revenue of webshop first orders, USD.
+    type: simple
+    type_params: {measure: new_customer_revenue}
+    config: {meta: {owner: marketing}}
+
+  - name: returning_revenue
+    label: Returning customer revenue
+    description: Net revenue of webshop repeat orders, USD.
+    type: simple
+    type_params: {measure: returning_revenue}
+    config: {meta: {owner: marketing}}
+
+  - name: returning_order_share
+    label: Repeat order share
+    description: Share of webshop orders placed by returning customers (retention signal).
+    type: ratio
+    type_params: {numerator: returning_orders, denominator: webshop_orders}
+    config: {meta: {owner: marketing}}
+
+  - name: ncac
+    label: New-customer acquisition cost (nCAC)
+    description: >
+      Total ad spend divided by new customers, USD. Blended: spend is not attributed to individual
+      customers. Compare with first-order or 12-month CM2 per customer (marts.fct_customer_cohorts)
+      to judge payback.
+    type: ratio
+    type_params: {numerator: ad_spend, denominator: new_customers}
+    config: {meta: {owner: marketing}}
+
   # --- Ad funnel ------------------------------------------------------------------------
   - name: impressions
     label: Impressions

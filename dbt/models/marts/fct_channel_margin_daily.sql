@@ -16,7 +16,11 @@ with order_totals as (
         sum(shipping_cost)    as shipping_cost,
         sum(payment_fees)     as payment_fees,
         sum(marketplace_fees) as marketplace_fees,
-        sum(cm2)              as cm2
+        sum(cm2)              as cm2,
+        countif(is_new_customer)                          as new_customers,
+        countif(not is_new_customer)                      as returning_orders,
+        sum(if(is_new_customer, net_revenue, 0))          as new_customer_revenue,
+        sum(if(not is_new_customer, net_revenue, 0))      as returning_revenue
     from {{ ref('fct_order_margin') }}
     group by 1, 2
 ),
@@ -43,6 +47,10 @@ select
     coalesce(marketplace_fees, 0) as marketplace_fees,
     coalesce(cm2, 0)              as cm2,
     coalesce(ad_spend, 0)         as ad_spend,
-    coalesce(cm2, 0) - coalesce(ad_spend, 0) as cm3
+    coalesce(cm2, 0) - coalesce(ad_spend, 0) as cm3,
+    coalesce(new_customers, 0)        as new_customers,
+    coalesce(returning_orders, 0)     as returning_orders,
+    coalesce(new_customer_revenue, 0) as new_customer_revenue,
+    coalesce(returning_revenue, 0)    as returning_revenue
 from order_totals
 full outer join ad_totals using (date, channel)

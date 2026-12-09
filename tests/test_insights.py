@@ -121,3 +121,39 @@ def test_cogs_drop_from_mix_gets_pricing_action():
                           {"TEX1": 0.30, "STO1": 0.10, (MONTHS[-1], "TEX1"): 0.22})
     p = insights.margin_problems(insights.monthly(pd.DataFrame(rows)), MONTHS[-1], lines)
     assert p[0]["action_id"] == "review_supplier_costs"
+
+
+def test_slow_margin_erosion_is_caught_year_over_year():
+    # CM2 margin falls 0.25 pp a month: never 1.5 pp below the 6-month average, but 3 pp below last year
+    months = [f"{y}-{mo:02d}" for y in (2025, 2026) for mo in range(1, 13)][:13]
+    rows = [channel_month(mo, "webshop", cogs=40000 + 250 * i) for i, mo in enumerate(months)]
+    m = insights.monthly(pd.DataFrame(rows))
+    p = insights.margin_problems(m, "2026-01")
+    assert len(p) == 1 and "same month last year" in p[0]["finding"]
+    assert p[0]["action_id"] == "review_supplier_costs"
+
+
+def test_kpis_customers_and_year_ago():
+    rows = []
+    for mo, nr, new, ret in [("2025-01", 50000, 600, 100), ("2025-12", 90000, 900, 400), ("2026-01", 60000, 600, 300)]:
+        r = channel_month(mo, "webshop", nr=nr, ads=6000)
+        r |= {"orders": new + ret, "new_customers": new, "returning_orders": ret}
+        rows.append(r)
+    m = insights.monthly(pd.DataFrame(rows))
+    camp = pd.DataFrame(columns=["month", "spend", "warehouse_revenue", "platform_revenue"])
+    k = insights.kpis(m, camp, "2026-01")
+    assert k["previous_month"] == "2025-12" and k["year_ago_month"] == "2025-01"
+    cur = k["current"]
+    assert cur["aov"] == 60000 / 900 and cur["ncac"] == 6000 / 600 and cur["returning_share"] == 300 / 900
+    assert k["year_ago"]["net_revenue"] == 50000
+
+
+def test_cohort_value_payback_and_ltv():
+    cohorts = pd.DataFrame([
+        {"cohort_month": "2025-01-01", "months_since_first_order": k, "cohort_customers": 100,
+         "cumulative_cm2_per_customer": v, "ncac": 25.0}
+        for k, v in [(0, 10.0), (1, 18.0), (3, 26.0), (6, 30.0)]])
+    v = insights.cohort_value(cohorts).iloc[0]
+    assert v["payback_month"] == 3 and v["m1"] == 18.0
+    assert pd.isna(v["m12"])                                  # the cohort has not reached 12 months yet
+    assert v["ltv_cac_horizon"] == 6 and abs(v["ltv_cac"] - 30 / 25) < 1e-9

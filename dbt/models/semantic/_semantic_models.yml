@@ -52,6 +52,12 @@ semantic_models:
       - {name: cm2, agg: sum}
       - {name: ad_spend, agg: sum, description: "Meta + Google spend, allocated to the webshop channel."}
       - {name: cm3, agg: sum}
+      - {name: webshop_orders, agg: sum, expr: "if(channel = 'webshop', orders, 0)"}
+      - {name: webshop_net_revenue, agg: sum, expr: "if(channel = 'webshop', net_revenue, 0)"}
+      - {name: new_customers, agg: sum, description: "Webshop first orders (one per new customer)."}
+      - {name: returning_orders, agg: sum, description: "Webshop orders from customers who bought before."}
+      - {name: new_customer_revenue, agg: sum}
+      - {name: returning_revenue, agg: sum}
 
   - name: order_margin
     description: >

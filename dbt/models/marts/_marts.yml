@@ -29,6 +29,12 @@ models:
         description: net_revenue - cogs.
       - name: cm2
         description: cm1 + shipping_income - shipping_cost - payment_fees - marketplace_fees.
+      - name: customer_order_number
+        description: Webshop only. 1 for the customer's first order since Jan 2025, 2 for the second...
+      - name: is_new_customer
+        description: Webshop only. True on the customer's first order (since the data starts in Jan 2025).
+      - name: cohort_month
+        description: Webshop only. Month of the customer's first order.
 
   - name: fct_channel_margin_daily
     description: >
@@ -42,6 +48,14 @@ models:
         tests: [not_null]
       - name: cm3
         description: cm2 - ad_spend.
+      - name: new_customers
+        description: Webshop first orders (one per new customer).
+      - name: returning_orders
+        description: Webshop orders from customers who bought before.
+      - name: new_customer_revenue
+        description: Net revenue of webshop first orders.
+      - name: returning_revenue
+        description: Net revenue of webshop repeat orders.
 
   - name: fct_ad_attribution_daily
     description: >
@@ -96,3 +110,20 @@ models:
         tests: [not_null]
       - name: product_margin
         description: net_sales - cogs.
+
+  - name: fct_customer_cohorts
+    description: >
+      One row per webshop cohort (month of first order) and month since the first order. Cumulative CM2
+      per customer vs nCAC shows lifetime value and CAC payback. nCAC is blended: ad spend of the cohort
+      month divided by the new customers of that month. Grain tested in
+      tests/assert_customer_cohorts_one_row_per_cohort_month.sql.
+    columns:
+      - name: cohort_month
+        tests: [not_null]
+      - name: months_since_first_order
+        description: 0 = the month of the first order.
+        tests: [not_null]
+      - name: cumulative_cm2_per_customer
+        description: CM2 of all the cohort's orders so far, divided by the cohort's customers.
+      - name: ncac
+        description: New-customer acquisition cost, USD (ad spend in the cohort month / cohort customers).

@@ -19,6 +19,7 @@ CAMPAIGN_ROAS_FLOOR = 0.80         # fallback without margins: ROAS below 80% of
 OVER_CLAIM_LIMIT = 1.20            # platform claims > 120% of warehouse revenue
 MARGIN_DROP_PP = 1.5               # CM2 margin down more than 1.5 percentage points
 TREND_MONTHS = 6                   # ... vs the average of the previous 6 months
+YOY_DROP_PP = 2.0                  # or more than 2 pp below the same month last year (slow erosion)
 CHANNEL_MIN_REVENUE = 20000        # USD net revenue per month before a channel is judged
 
 COST_SHARES = {                    # margin component -> action when it drives a margin drop
@@ -31,15 +32,21 @@ COST_SHARES = {                    # margin component -> action when it drives a
 COST_LABELS = {"discounts": "discount rate", "cogs": "product cost (COGS)", "net_shipping": "net shipping cost",
                "payment_fees": "payment fees", "marketplace_fees": "marketplace fees"}
 SUM_COLS = ["orders", "gross_revenue", "discounts", "refunds", "net_revenue", "cogs", "cm1", "shipping_income",
-            "shipping_cost", "payment_fees", "marketplace_fees", "cm2", "ad_spend", "cm3"]
+            "shipping_cost", "payment_fees", "marketplace_fees", "cm2", "ad_spend", "cm3",
+            "new_customers", "returning_orders", "new_customer_revenue", "returning_revenue"]
 
 
 def monthly(channel_daily: pd.DataFrame) -> pd.DataFrame:
     """Channel margin per month from marts.fct_channel_margin_daily."""
     d = channel_daily.copy()
     d["month"] = pd.to_datetime(d["date"]).dt.strftime("%Y-%m")
-    m = d.groupby(["month", "channel"], as_index=False)[SUM_COLS].sum()
+    m = d.groupby(["month", "channel"], as_index=False)[[c for c in SUM_COLS if c in d]].sum()
     return m
+
+
+def month_shift(month: str, months: int) -> str:
+    """'2026-01' shifted by -12 -> '2025-01'."""
+    return (pd.Period(month, "M") + months).strftime("%Y-%m")
 
 
 def campaigns_monthly(ads_daily: pd.DataFrame) -> pd.DataFrame:
@@ -60,21 +67,63 @@ def campaigns_monthly(ads_daily: pd.DataFrame) -> pd.DataFrame:
 
 
 def kpis(m: pd.DataFrame, camp: pd.DataFrame, month: str, channels: list[str] | None = None) -> dict:
-    """Headline numbers for a month, with the previous month for deltas."""
+    """Headline numbers for a month, with the previous month and the same month last year for deltas.
+
+    Customer numbers (orders, AOV, new and returning customers, nCAC) are webshop-only: Amazon sends
+    no customer ids and a wholesale invoice is not comparable to a consumer order.
+    """
     months = sorted(m["month"].unique())
     prev = months[months.index(month) - 1] if months.index(month) > 0 else None
+    year_ago = month_shift(month, -12)
+    year_ago = year_ago if year_ago in months else None
+    has_webshop = not channels or "webshop" in channels
 
     def calc(mo):
         if mo is None:
             return None
         x = m[(m["month"] == mo) & (m["channel"].isin(channels) if channels else True)]
+        w = m[(m["month"] == mo) & (m["channel"] == "webshop")]
         c = camp[camp["month"] == mo]
         nr, ads = x["net_revenue"].sum(), x["ad_spend"].sum()
-        return {"net_revenue": nr, "cm3": x["cm3"].sum(), "cm3_margin": x["cm3"].sum() / nr if nr else None,
-                "mer": nr / ads if ads else None,
-                "roas": c["warehouse_revenue"].sum() / c["spend"].sum() if len(c) else None,
-                "platform_roas": c["platform_revenue"].sum() / c["spend"].sum() if len(c) else None}
-    return {"current": calc(month), "previous": calc(prev), "previous_month": prev}
+        out = {"net_revenue": nr, "cm3": x["cm3"].sum(), "cm3_margin": x["cm3"].sum() / nr if nr else None,
+               "mer": nr / ads if ads else None,
+               "roas": c["warehouse_revenue"].sum() / c["spend"].sum() if len(c) and has_webshop else None,
+               "platform_roas": c["platform_revenue"].sum() / c["spend"].sum() if len(c) and has_webshop else None}
+        if has_webshop and "new_customers" in w:
+            orders, new = w["orders"].sum(), w["new_customers"].sum()
+            out |= {"orders": orders,
+                    "aov": w["net_revenue"].sum() / orders if orders else None,
+                    "new_customers": new,
+                    "returning_orders": w["returning_orders"].sum(),
+                    "returning_share": w["returning_orders"].sum() / orders if orders else None,
+                    "ncac": w["ad_spend"].sum() / new if new else None}
+        return out
+    return {"current": calc(month), "previous": calc(prev), "previous_month": prev,
+            "year_ago": calc(year_ago), "year_ago_month": year_ago}
+
+
+def cohort_value(cohorts: pd.DataFrame, horizons=(0, 1, 3, 6, 12)) -> pd.DataFrame:
+    """Per cohort: customers, nCAC, cumulative CM2 per customer at each horizon, LTV:CAC and payback month.
+
+    A horizon the cohort has not reached yet stays empty. Payback = first month in which cumulative CM2
+    per customer covers the nCAC (0 = already on the first order).
+    """
+    rows = []
+    for cohort, g in cohorts.sort_values("months_since_first_order").groupby("cohort_month"):
+        g = g.set_index("months_since_first_order")
+        reached = int(g.index.max())
+        cum = g["cumulative_cm2_per_customer"].reindex(range(reached + 1)).ffill()
+        ncac = float(g["ncac"].iloc[0]) if pd.notna(g["ncac"].iloc[0]) else None
+        paid = cum[cum >= ncac] if ncac else pd.Series(dtype=float)
+        row = {"cohort": cohort, "customers": int(g["cohort_customers"].iloc[0]), "ncac": ncac}
+        for h in horizons:
+            row[f"m{h}"] = float(cum[h]) if h <= reached else None
+        top = max(h for h in horizons if h <= reached)
+        row["ltv_cac"] = row[f"m{top}"] / ncac if ncac else None
+        row["ltv_cac_horizon"] = top
+        row["payback_month"] = int(paid.index[0]) if len(paid) else None
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def _problem(severity, area, subject, finding, root_cause, action_id, impact=None):
@@ -205,45 +254,57 @@ def _mix_rate_text(mr: dict) -> str:
             + (f" More low-margin sales: {detail}." if detail else ""))
 
 
-def margin_problems(m: pd.DataFrame, month: str, lines: pd.DataFrame | None = None) -> list[dict]:
-    """CM2 margin of a channel clearly below its own recent average; the driver is the cost share that grew most.
+def _margin_drop(m, ch, month, base_months, lines, threshold, baseline_text):
+    """One channel's CM2 margin vs a baseline period; returns a problem when it dropped more than threshold."""
+    cur = m[(m["month"] == month) & (m["channel"] == ch)]
+    base = m[(m["month"].isin(base_months)) & (m["channel"] == ch)]
+    if cur.empty or base.empty or cur["net_revenue"].sum() < CHANNEL_MIN_REVENUE or base["net_revenue"].sum() <= 0:
+        return None
+    cur_margin = cur["cm2"].sum() / cur["net_revenue"].sum()
+    base_margin = base["cm2"].sum() / base["net_revenue"].sum()
+    drop_pp = (base_margin - cur_margin) * 100
+    if drop_pp <= threshold:
+        return None
+    delta = _cost_shares(cur) - _cost_shares(base)
+    driver = delta.idxmax()
+    lost = (base_margin - cur_margin) * cur["net_revenue"].sum()
+    action = COST_SHARES[driver]
+    cause = (f"Mainly {COST_LABELS[driver]}: {delta[driver] * 100:+.1f} pp of revenue "
+             f"({', '.join(f'{COST_LABELS[k]} {v * 100:+.1f} pp' for k, v in delta.drop(driver).items() if abs(v) >= 0.001) or 'other costs stable'}).")
+    if driver == "cogs" and lines is not None:
+        mr = mix_rate(lines, ch, month, base_months)
+        if mr is not None:
+            cause += _mix_rate_text(mr)
+            if mr["mix"] < mr["rate"]:          # mix lowered the margin more than unit costs did
+                action = "review_low_margin_products"
+    return _problem(
+        "high" if drop_pp > 3 else "medium", "margin", ch,
+        f"CM2 margin {cur_margin:.1%} vs {base_margin:.1%} {baseline_text} ({drop_pp:.1f} pp lower).",
+        cause, action, round(lost, 2))
 
-    When product cost drives the drop and product lines are available, the drop is split into product mix
-    and unit margin, so the action fits the cause: reprice low-margin products vs renegotiate supplier costs.
+
+def margin_problems(m: pd.DataFrame, month: str, lines: pd.DataFrame | None = None) -> list[dict]:
+    """CM2 margin of a channel clearly below its own recent average, or below the same month last year.
+
+    The 6-month rule catches sudden drops; the year-over-year rule catches slow erosion (e.g. supplier
+    prices creeping up), which drags the 6-month average down with it and never trips the first rule.
+    The driver is the cost share that grew most. When product cost drives the drop and product lines are
+    available, the drop is split into product mix and unit margin, so the action fits the cause.
     """
     months = sorted(m["month"].unique())
     i = months.index(month)
-    if i < TREND_MONTHS:
-        return []
-    base_months = months[i - TREND_MONTHS:i]
     out = []
     for ch in sorted(m["channel"].unique()):
-        cur = m[(m["month"] == month) & (m["channel"] == ch)]
-        base = m[(m["month"].isin(base_months)) & (m["channel"] == ch)]
-        if cur.empty or cur["net_revenue"].sum() < CHANNEL_MIN_REVENUE:
-            continue
-        cur_margin = cur["cm2"].sum() / cur["net_revenue"].sum()
-        base_margin = base["cm2"].sum() / base["net_revenue"].sum()
-        drop_pp = (base_margin - cur_margin) * 100
-        if drop_pp <= MARGIN_DROP_PP:
-            continue
-        delta = _cost_shares(cur) - _cost_shares(base)
-        driver = delta.idxmax()
-        lost = (base_margin - cur_margin) * cur["net_revenue"].sum()
-        action = COST_SHARES[driver]
-        cause = (f"Mainly {COST_LABELS[driver]}: {delta[driver] * 100:+.1f} pp of revenue "
-                 f"({', '.join(f'{COST_LABELS[k]} {v * 100:+.1f} pp' for k, v in delta.drop(driver).items() if abs(v) >= 0.001) or 'other costs stable'}).")
-        if driver == "cogs" and lines is not None:
-            mr = mix_rate(lines, ch, month, base_months)
-            if mr is not None:
-                cause += _mix_rate_text(mr)
-                if mr["mix"] < mr["rate"]:          # mix lowered the margin more than unit costs did
-                    action = "review_low_margin_products"
-        out.append(_problem(
-            "high" if drop_pp > 3 else "medium", "margin", ch,
-            f"CM2 margin {cur_margin:.1%} vs {base_margin:.1%} average of the previous {TREND_MONTHS} months "
-            f"({drop_pp:.1f} pp lower).",
-            cause, action, round(lost, 2)))
+        p = None
+        if i >= TREND_MONTHS:
+            p = _margin_drop(m, ch, month, months[i - TREND_MONTHS:i], lines, MARGIN_DROP_PP,
+                             f"average of the previous {TREND_MONTHS} months")
+        year_ago = month_shift(month, -12)
+        if p is None and year_ago in months:
+            p = _margin_drop(m, ch, month, [year_ago], lines, YOY_DROP_PP,
+                             f"in {pd.Period(year_ago, 'M').strftime('%b %Y')} (same month last year)")
+        if p:
+            out.append(p)
     return out
 
 

@@ -1,0 +1,7 @@
+# Look of the report page (streamlit run app/report_page.py from the project root).
+[theme]
+base = "light"
+primaryColor = "#257de0"
+backgroundColor = "#f9f9f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#191919"

@@ -60,10 +60,11 @@ def mart_sql(sql: str) -> dict:
     """Read-only SQL over the cleaned marts and the audit views. Max 200 rows, 2 GB scan limit,
     every query is logged.
 
-    marts.fct_order_margin          one row per order, full margin waterfall
+    marts.fct_order_margin          one row per order, full margin waterfall, is_new_customer, cohort_month
     marts.fct_order_line_margin     one row per order line: sku, category, net_sales, cogs, product_margin
     marts.fct_channel_margin_daily  per day and channel, incl. ad spend and CM3
     marts.fct_ad_attribution_daily  per campaign and day: spend, platform vs warehouse revenue
+    marts.fct_customer_cohorts      webshop cohorts by month since first order: cumulative CM2 per customer, nCAC
     audit.audit_data_trust_report   one row per data problem, with first_seen / last_seen
     audit.audit_issues_daily        per problem and day: affected records and USD impact
     """

@@ -81,9 +81,9 @@ Everything runs on BigQuery with dbt Core; the agent uses Claude through MCP; th
 | Part | Where | What it does |
 |---|---|---|
 | Data generator | [`generator/`](generator) | A US home & kitchen brand, Jan 2025 to Nov 2026: 64k webshop orders, 40k Amazon orders, 650 wholesale invoices, six planted data problems and the ground truth |
-| Warehouse | [`dbt/models/`](dbt/models) | staging → intermediate → marts (per order, per product line, per day); each data problem fixed where it belongs |
+| Warehouse | [`dbt/models/`](dbt/models) | staging → intermediate → marts (per order, per product line, per day, per customer cohort); each data problem fixed where it belongs |
 | Data Trust Audit | [`dbt/models/audit/`](dbt/models/audit), [`scripts/audit_report.py`](scripts/audit_report.py) | detects every problem from raw data alone and writes a report for the client |
-| Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 41 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS, CTR, conversion rate, CPA, product margin...) with descriptions and owners |
+| Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 50 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS, CTR, conversion rate, CPA, product margin, AOV, new customers, repeat share, nCAC...) with descriptions and owners |
 | AI analyst | [`analyst/`](analyst) | `search_semantic`, `query_metrics` (MetricFlow), guarded read-only SQL; MCP server |
 | Evaluation | [`evals/`](evals) | 30 questions with computed answers; raw-tables agent vs semantic-layer agent |
 | Report page | [`app/`](app) | month view with every problem, its root cause and one action from a fixed catalog |
@@ -190,7 +190,7 @@ cm3 = cm2 - ad_spend
 |---|---|---|
 | Campaign ROAS below break-even (1 / webshop CM2 margin), i.e. it loses money after margin | the loss in USD, and the platform's ROAS that hides it | cut or pause budget |
 | Platform claims > 120% of warehouse revenue | reported vs actual ROAS | decide on warehouse ROAS |
-| Channel CM2 margin > 1.5 pp below its 6-month average | the cost share that grew most: discounts, COGS, shipping, payment or marketplace fees. A COGS-driven drop is split into product mix and unit cost per SKU | the matching action: reprice low-margin products (mix) or renegotiate supplier costs (unit cost) |
+| Channel CM2 margin > 1.5 pp below its 6-month average, or > 2 pp below the same month last year (slow erosion) | the cost share that grew most: discounts, COGS, shipping, payment or marketplace fees. A COGS-driven drop is split into product mix and unit cost per SKU | the matching action: reprice low-margin products (mix) or renegotiate supplier costs (unit cost) |
 
 ## Design principles
 
