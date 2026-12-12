@@ -21,6 +21,19 @@ MARGIN_DROP_PP = 1.5               # CM2 margin down more than 1.5 percentage po
 TREND_MONTHS = 6                   # ... vs the average of the previous 6 months
 YOY_DROP_PP = 2.0                  # or more than 2 pp below the same month last year (slow erosion)
 CHANNEL_MIN_REVENUE = 20000        # USD net revenue per month before a channel is judged
+BESTSELLER_TOP_N = 20              # the 20 products with the highest net sales count as bestsellers
+LOW_MARGIN_FACTOR = 0.80           # a bestseller is low-margin below 80% of the range's product margin
+REFUND_WINDOW_MONTHS = 6           # refund rates over 6 months ...
+REFUND_LAG_MONTHS = 2              # ... ending 2 months back: refunds arrive up to ~45 days after the order
+HIGH_REFUND_FACTOR = 2.0           # refund rate above 2x the range's refund rate
+HIGH_REFUND_MIN_USD = 300          # and at least $300 refunded in the window
+ACCOUNT_WINDOW_MONTHS = 12         # wholesale accounts are judged over the last 12 months (orders are lumpy)
+TOP_ACCOUNT_LIMIT = 0.25           # one account above 25% of wholesale revenue is a concentration risk
+TOP3_ACCOUNT_LIMIT = 0.50          # ... or the three largest above 50%
+QUIET_MIN_DAYS = 45                # an account is quiet after 45+ days without an invoice
+QUIET_GAP_FACTOR = 3               # ... and more than 3x its usual (median) gap between invoices
+ACCOUNT_MARGIN_GAP_PP = 5.0        # account CM2 margin more than 5 pp below the wholesale average
+ACCOUNT_MIN_SHARE = 0.02           # ... for accounts with at least 2% of wholesale revenue
 
 COST_SHARES = {                    # margin component -> action when it drives a margin drop
     "discounts": "review_discounts",
@@ -464,3 +477,287 @@ def with_history(probs: pd.DataFrame, m: pd.DataFrame, camp: pd.DataFrame, month
         out.loc[sel, "since"], out.loc[sel, "months"], out.loc[sel, "cumulative_impact"] = \
             v["since"], v["months"], round(v["impact"], 2)
     return out.drop(columns="key")
+
+
+# ------------------------------------------------------------------------------------------- products
+def _product_frame(lines: pd.DataFrame, months: list[str], channels: list[str] | None, keys: list[str]) -> pd.DataFrame:
+    x = lines[lines["month"].isin(months)]
+    if channels:
+        x = x[x["channel"].isin(channels)]
+    cols = [c for c in ["units", "net_sales", "refunds", "cogs"] if c in x]
+    g = x.groupby(keys, as_index=False)[cols].sum()
+    if "refunds" not in g:
+        g["refunds"] = 0.0
+    g["profit"] = g["net_sales"] - g["refunds"] - g["cogs"]
+    g["margin"] = g["profit"] / g["net_sales"].where(g["net_sales"] != 0)
+    return g
+
+
+def refund_window(month: str) -> list[str]:
+    """Settled months for refund rates: refunds of recent orders have not all arrived yet."""
+    end = month_shift(month, -REFUND_LAG_MONTHS)
+    return [month_shift(end, -i) for i in range(REFUND_WINDOW_MONTHS)][::-1]
+
+
+def products(lines: pd.DataFrame, month: str, channels: list[str] | None = None) -> pd.DataFrame:
+    """One row per SKU for a month: units, net sales, refunds, COGS, profit and margin.
+
+    profit = net sales - refunds - COGS (product margin after refunds, before shipping, fees and ads).
+    refund_rate comes from the settled refund window (refund_window), not the month itself.
+    Flags: low_margin_bestseller (top BESTSELLER_TOP_N by net sales, margin below LOW_MARGIN_FACTOR x the
+    range's margin) and high_refunds (refund rate above HIGH_REFUND_FACTOR x the range's, >= HIGH_REFUND_MIN_USD).
+    """
+    keys = [k for k in ["sku", "product_title", "category"] if k in lines]
+    p = _product_frame(lines, [month], channels, keys)
+    if p.empty:
+        return p
+    total = p[["net_sales", "refunds", "cogs", "profit"]].sum()
+    p["sales_share"] = p["net_sales"] / total["net_sales"]
+    p["sales_rank"] = p["net_sales"].rank(ascending=False, method="first").astype(int)
+    ya = _product_frame(lines, [year_ago(month)], channels, keys)
+    p = p.merge(ya[["sku", "profit", "margin"]].rename(columns={"profit": "profit_ya", "margin": "margin_ya"}),
+                on="sku", how="left")
+    win = _product_frame(lines, refund_window(month), channels, keys)
+    win["refund_rate"] = win["refunds"] / win["net_sales"].where(win["net_sales"] != 0)
+    p = p.merge(win[["sku", "net_sales", "refunds", "refund_rate"]]
+                .rename(columns={"net_sales": "window_net_sales", "refunds": "window_refunds"}), on="sku", how="left")
+    range_margin = total["profit"] / total["net_sales"]
+    range_refund = win["refunds"].sum() / win["net_sales"].sum() if len(win) and win["net_sales"].sum() else None
+    p["low_margin_bestseller"] = (p["sales_rank"] <= BESTSELLER_TOP_N) & (p["margin"] < LOW_MARGIN_FACTOR * range_margin)
+    p["high_refunds"] = ((p["refund_rate"] > HIGH_REFUND_FACTOR * range_refund) & (p["window_refunds"] >= HIGH_REFUND_MIN_USD)
+                         if range_refund else False)
+    p.attrs.update(range_margin=float(range_margin), range_refund_rate=range_refund,
+                   refund_window=refund_window(month))
+    return p.sort_values("profit", ascending=False).reset_index(drop=True)
+
+
+def categories(lines: pd.DataFrame, month: str, channels: list[str] | None = None) -> pd.DataFrame:
+    """Per category for a month: net sales, share, profit, margin, margin change vs a year ago (pp) and
+    the settled refund rate. Plus a Total row."""
+    c = _product_frame(lines, [month], channels, ["category"]).set_index("category")
+    if c.empty:
+        return c
+    c.loc["Total"] = c[["net_sales", "refunds", "cogs", "profit"]].sum()
+    c["margin"] = c["profit"] / c["net_sales"]
+    c["sales_share"] = c["net_sales"] / c.loc["Total", "net_sales"]
+    ya = _product_frame(lines, [year_ago(month)], channels, ["category"]).set_index("category")
+    if not ya.empty:
+        ya.loc["Total"] = ya[["net_sales", "refunds", "cogs", "profit"]].sum()
+        ya["margin"] = ya["profit"] / ya["net_sales"]
+    c["margin_change_pp"] = (c["margin"] - ya["margin"].reindex(c.index)) * 100 if not ya.empty else None
+    w = _product_frame(lines, refund_window(month), channels, ["category"]).set_index("category")
+    if not w.empty:
+        w.loc["Total"] = w[["net_sales", "refunds", "cogs", "profit"]].sum()
+        c["refund_rate"] = (w["refunds"] / w["net_sales"]).reindex(c.index)
+    else:
+        c["refund_rate"] = None
+    order = c.drop(index="Total").sort_values("profit", ascending=False).index.tolist() + ["Total"]
+    return c.loc[order]
+
+
+def product_problems(lines: pd.DataFrame, month: str, channels: list[str] | None = None) -> list[dict]:
+    """Low-margin bestsellers and products with high refunds, as cards for the product section."""
+    p = products(lines, month, channels)
+    if p.empty:
+        return []
+    out = []
+    rm = p.attrs["range_margin"]
+    for r in p[p["low_margin_bestseller"]].itertuples():
+        lost = (rm - r.margin) * r.net_sales
+        out.append(_problem(
+            "medium", "product", r.product_title if hasattr(r, "product_title") else r.sku,
+            f"Bestseller no. {r.sales_rank} ({_usd(r.net_sales)} net sales, {r.sales_share:.1%} of the range) "
+            f"earns {r.margin:.0%} vs {rm:.0%} for the range.",
+            "Price or unit cost leaves little margin on a product that sells in volume.",
+            "review_low_margin_products", round(lost, 2), "product_low_margin"))
+    rr = p.attrs["range_refund_rate"]
+    for r in p[p["high_refunds"]].itertuples():
+        w = p.attrs["refund_window"]
+        out.append(_problem(
+            "medium", "product", r.product_title if hasattr(r, "product_title") else r.sku,
+            f"{r.refund_rate:.1%} of sales refunded in {period_label(w[0])}–{period_label(w[-1])} vs {rr:.1%} "
+            f"for the range ({_usd(r.window_refunds)} refunded).",
+            "Returns are concentrated on this product.", "check_product_returns",
+            round(float(r.window_refunds - rr * r.window_net_sales), 2), "product_refunds"))  # refunds above the range rate
+    return out
+
+
+# ------------------------------------------------------------------------------------ executive summary
+def _usd(x) -> str:
+    x = float(x)
+    return f"-${abs(x) / 1000:,.0f}k" if x <= -10000 else f"${x / 1000:,.0f}k" if x >= 10000 else f"${x:,.0f}"
+
+
+def _change(cur, base) -> float | None:
+    return None if cur is None or not base or pd.isna(base) else cur / base - 1
+
+
+def _move(chg: float | None, flat: float = 0.03) -> str:
+    if chg is None:
+        return "n/a"
+    return "flat" if abs(chg) < flat else f"up {chg:.0%}" if chg > 0 else f"down {abs(chg):.0%}"
+
+
+def _cost_move(chg: float, flat: float = 0.03) -> str:
+    if abs(chg) < flat:
+        return "at a stable cost per new customer"
+    return f"each costing {abs(chg):.0%} {'more' if chg > 0 else 'less'} to acquire"
+
+
+CHANNEL_NAMES = {"webshop": "Webshop", "amazon_us": "Amazon US", "amazon_ca": "Amazon CA",
+                 "amazon_uk": "Amazon UK", "wholesale": "Wholesale"}
+
+SHORT = {"campaign_break_even": "loses money after margin", "campaign_vs_account": "returns less than the account",
+         "attribution": "the platform over-claims revenue", "margin_6m": "margin is down vs the last 6 months",
+         "margin_yoy": "margin is down vs a year ago", "data": "a data source misstates numbers"}
+
+
+def summary(k: dict, m: pd.DataFrame, period: str, channels: list[str], probs: pd.DataFrame,
+            label=period_label, problem_month: str | None = None) -> list[str]:
+    """Three plain sentences for the top of the page: how we did, why, and the biggest open issue.
+
+    Built only from the numbers on the page and the problem rules (no AI), so it can be tested.
+    Compares with the same period a year ago when there is one, otherwise with the previous period.
+    """
+    cur = k["current"]
+    base_key = k["year_ago_month"] or k["previous_month"]
+    base = k["year_ago"] if k["year_ago_month"] else k["previous"]
+    vs = "a year ago" if k["year_ago_month"] else label(k["previous_month"]) if base_key else None
+    out = []
+
+    # 1. how we did
+    s = f"{label(period, True)}: net revenue {_usd(cur['net_revenue'])}"
+    if base:
+        s += f", {_change(cur['net_revenue'], base['net_revenue']):+.0%} vs {vs}"
+    s += f". Profit after ads {_usd(cur['cm3'])}"
+    if cur.get("cm3_margin") is not None:
+        s += f" ({cur['cm3_margin']:.0%} margin"
+        if base and base.get("cm3_margin") is not None:
+            s += f", {(cur['cm3_margin'] - base['cm3_margin']) * 100:+.1f} pp"
+        s += ")"
+    out.append(s + ".")
+
+    # 2. why: the channel that moved most, and the webshop customer engine
+    if base:
+        x = m[m["channel"].isin(channels)]
+        by = (x[x["month"] == period].set_index("channel")["net_revenue"]
+              .sub(x[x["month"] == base_key].set_index("channel")["net_revenue"], fill_value=0))
+        total = by.sum()
+        driver = by.idxmax() if total >= 0 else by.idxmin()
+        parts = []
+        if len(channels) > 1 and len(by):
+            share = by[driver] / total if total else None
+            what = "growth" if total >= 0 else "decline"
+            parts.append(f"{CHANNEL_NAMES.get(driver, driver)} "
+                         f"drove {'most' if share and share > 0.5 else 'the largest part'} of the {what} "
+                         f"({'+' if by[driver] >= 0 else ''}{_usd(by[driver])})")
+        if "new_customers" in cur and base.get("new_customers"):
+            parts.append(f"in the webshop, returning orders were {_move(_change(cur['returning_orders'], base['returning_orders']))} "
+                         f"and new customers {_move(_change(cur['new_customers'], base['new_customers']))}"
+                         + (f", {_cost_move(_change(cur['ncac'], base['ncac']))} (nCAC ${cur['ncac']:,.2f})"
+                            if cur.get("ncac") and base.get("ncac") else ""))
+        if parts:
+            s = "; ".join(parts)
+            out.append(s[0].upper() + s[1:] + ".")
+
+    # 3. the biggest open issue
+    pm = label(problem_month or period)
+    if probs is None or probs.empty:
+        out.append(f"No problems above the thresholds in {pm}.")
+    else:
+        order = {"high": 0, "medium": 1, "low": 2}
+        fresh = probs[probs["status"].isin(["new", "worse"])] if "status" in probs else probs
+        pool = fresh if not fresh.empty else probs
+        pool = pool.assign(_o=pool["severity"].map(order), _i=-pool["impact_usd"].fillna(0)).sort_values(["_o", "_i"])
+        r = pool.iloc[0]
+        what = SHORT.get(r["rule"], r["finding"].split(".")[0].lower())
+        money = f" ({_usd(r['impact_usd'])} in {pm}" if r["impact_usd"] else ""
+        if money and r.get("months", 1) > 1:
+            money += f", {_usd(r['cumulative_impact'])} since {label(r['since'])}"
+        money += ")" if money else ""
+        if fresh.empty:
+            out.append(f"Nothing new needs attention in {pm}; the biggest open issue: {r['subject']}, {what}{money}.")
+        else:
+            n = len(fresh)
+            lead = f"{n} new or worse issue{'s' if n > 1 else ''} in {pm}; the biggest" if n > 1 else f"New in {pm}"
+            out.append(f"{lead}: {r['subject']}, {what}{money}.")
+    return out
+
+
+# ------------------------------------------------------------------------------------ wholesale accounts
+def accounts(invoices: pd.DataFrame, names: pd.DataFrame, month: str, as_of=None) -> pd.DataFrame:
+    """One row per wholesale account over the ACCOUNT_WINDOW_MONTHS ending with `month`.
+
+    invoices: fct_order_margin rows of channel wholesale (order_id, order_date, account_id, net_revenue,
+    cogs, shipping_cost, cm2); names: dim_wholesale_accounts. as_of: the date to count days since the last
+    invoice from (default: the end of `month`).
+    Columns: revenue, cm2, margin, share, rank, invoices, revenue of the last 3 months vs the same 3 months a
+    year ago, last invoice, days since, usual gap and the flags quiet / low_margin.
+    attrs: top1_share, top3_share, top5_share, wholesale_margin, window, accounts (active in the window).
+    """
+    inv = invoices.copy()
+    inv["order_date"] = pd.to_datetime(inv["order_date"])
+    inv["month"] = inv["order_date"].dt.strftime("%Y-%m")
+    as_of = pd.Timestamp(as_of) if as_of is not None else period_start(month) + pd.offsets.MonthEnd(0)
+    window = [month_shift(month, -i) for i in range(ACCOUNT_WINDOW_MONTHS)][::-1]
+    w = inv[inv["month"].isin(window)]
+    if w.empty:
+        return pd.DataFrame()
+    a = w.groupby("account_id").agg(revenue=("net_revenue", "sum"), cm2=("cm2", "sum"), invoices=("order_id", "count"))
+    a["margin"] = a["cm2"] / a["revenue"]
+    a["share"] = a["revenue"] / a["revenue"].sum()
+    a = a.sort_values("revenue", ascending=False)
+    a["rank"] = range(1, len(a) + 1)
+    last3 = [month_shift(month, -i) for i in range(3)]
+    ya3 = [year_ago(x) for x in last3]
+    a["revenue_3m"] = inv[inv["month"].isin(last3)].groupby("account_id")["net_revenue"].sum().reindex(a.index).fillna(0)
+    a["revenue_3m_ya"] = inv[inv["month"].isin(ya3)].groupby("account_id")["net_revenue"].sum().reindex(a.index)
+    a["change_3m"] = a["revenue_3m"] / a["revenue_3m_ya"].where(a["revenue_3m_ya"] > 0) - 1
+    hist = inv[inv["order_date"] <= as_of].sort_values("order_date")
+    a["last_invoice"] = hist.groupby("account_id")["order_date"].max().reindex(a.index)
+    a["days_since"] = (as_of - a["last_invoice"]).dt.days
+    gaps = hist.groupby("account_id")["order_date"].apply(lambda d: d.diff().dt.days.median())
+    a["usual_gap"] = gaps.reindex(a.index)
+    a["quiet"] = (a["days_since"] >= QUIET_MIN_DAYS) & (a["days_since"] > QUIET_GAP_FACTOR * a["usual_gap"])
+    wm = a["cm2"].sum() / a["revenue"].sum()
+    a["low_margin"] = ((a["margin"] < wm - ACCOUNT_MARGIN_GAP_PP / 100) & (a["share"] >= ACCOUNT_MIN_SHARE))
+    a = a.join(names.set_index("account_id")[["account_name", "country", "contract_currency"]], how="left")
+    a["account_name"] = a["account_name"].fillna(a.index.to_series())
+    a = a.reset_index()
+    a.attrs.update(top1_share=float(a["share"].iloc[0]), top3_share=float(a["share"].head(3).sum()),
+                   top5_share=float(a["share"].head(5).sum()), wholesale_margin=float(wm), window=window,
+                   months_with_data=int(w["month"].nunique()),
+                   accounts=len(a), as_of=as_of)
+    return a
+
+
+def account_problems(invoices: pd.DataFrame, names: pd.DataFrame, month: str, as_of=None) -> list[dict]:
+    """Concentration, quiet accounts and low-margin accounts, as cards for the accounts section."""
+    a = accounts(invoices, names, month, as_of)
+    if a.empty:
+        return []
+    out, at = [], a.attrs
+    win = f"{period_label(at['window'][0])}–{period_label(at['window'][-1])}"
+    top = a.iloc[0]
+    if at["months_with_data"] >= ACCOUNT_WINDOW_MONTHS // 2 and (at["top1_share"] > TOP_ACCOUNT_LIMIT
+                                                                or at["top3_share"] > TOP3_ACCOUNT_LIMIT):
+        out.append(_problem(
+            "high" if at["top1_share"] > TOP_ACCOUNT_LIMIT else "medium", "wholesale", "Account concentration",
+            f"{top.account_name} is {at['top1_share']:.0%} of wholesale revenue in {win}; the top 3 accounts "
+            f"are {at['top3_share']:.0%}.", "Wholesale revenue depends on a few accounts.",
+            "diversify_wholesale", round(float(top.revenue), 2), "account_concentration"))
+    for r in a[a["quiet"]].itertuples():
+        out.append(_problem(
+            "high" if r.share >= 0.05 else "medium", "wholesale", r.account_name,
+            f"No invoice for {int(r.days_since)} days (since {r.last_invoice:%d %b %Y}); it usually orders every "
+            f"{r.usual_gap:.0f} days. {r.share:.1%} of wholesale revenue in {win}.",
+            "The account has stopped or paused ordering.", "contact_quiet_account",
+            round(float(r.revenue) / ACCOUNT_WINDOW_MONTHS, 2), "account_quiet"))
+    for r in a[a["low_margin"]].itertuples():
+        out.append(_problem(
+            "medium", "wholesale", r.account_name,
+            f"CM2 margin {r.margin:.0%} vs {at['wholesale_margin']:.0%} for all wholesale accounts in {win} "
+            f"({_usd(r.revenue)} revenue).", "Prices, product mix or freight leave less margin on this account.",
+            "review_account_terms", round(float((at["wholesale_margin"] - r.margin) * r.revenue), 2),
+            "account_low_margin"))
+    return out

@@ -206,3 +206,148 @@ def test_retention_grid_carries_cumulative_repeat_rate():
         for k, v in [(0, 0.01), (1, 0.05), (3, 0.09)]])
     r = insights.retention(cohorts).set_index("months_since_first_order")["value"]
     assert list(r.index) == [1, 2, 3] and r[2] == 0.05 and r[3] == 0.09
+
+
+# ------------------------------------------------------------------------------------------- products
+def sku_lines(months, skus):
+    """skus: {sku: (net_sales, cogs, refund_rate, category)} repeated every month."""
+    rows = []
+    for mo in months:
+        for sku, (ns, cogs, rr, cat) in skus.items():
+            rows.append({"month": mo, "channel": "webshop", "sku": sku, "product_title": f"Item {sku}",
+                         "category": cat, "units": 10, "net_sales": ns, "refunds": ns * rr, "cogs": cogs})
+    return pd.DataFrame(rows)
+
+
+def range_of_products(n=30, **special):
+    skus = {f"S{i:02d}": (1000 + 100 * i, 0.4 * (1000 + 100 * i), 0.04, "cookware") for i in range(n)}
+    skus.update(special)
+    return skus
+
+
+def test_low_margin_bestseller_is_flagged_and_small_one_is_not():
+    months = [f"2026-{i:02d}" for i in range(1, 12)]
+    skus = range_of_products(BIG=(20000, 15000, 0.04, "storage"),      # top seller, 25% margin
+                             TINY=(200, 160, 0.04, "storage"))         # 20% margin but not a bestseller
+    p = insights.products(sku_lines(months, skus), "2026-11")
+    flagged = set(p.loc[p["low_margin_bestseller"], "sku"])
+    assert flagged == {"BIG"}
+    probs = insights.product_problems(sku_lines(months, skus), "2026-11")
+    big = [x for x in probs if x["rule"] == "product_low_margin"][0]
+    assert big["action_id"] == "review_low_margin_products"
+    # margin after 4% refunds = 21%; impact = margin gap to the range x net sales
+    m_big = float(p.loc[p["sku"] == "BIG", "margin"].iloc[0])
+    assert abs(m_big - 0.21) < 1e-9
+    assert abs(big["impact_usd"] - (p.attrs["range_margin"] - m_big) * 20000) < 0.01
+
+
+def test_profit_is_after_refunds():
+    p = insights.products(sku_lines(["2026-11"], {"A": (1000, 400, 0.10, "cookware")}), "2026-11")
+    assert p.loc[0, "profit"] == 1000 - 100 - 400 and abs(p.loc[0, "margin"] - 0.5) < 1e-9
+
+
+def test_refund_rate_uses_settled_window_and_flags_outlier():
+    assert insights.refund_window("2026-11") == ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"]
+    months = [f"2026-{i:02d}" for i in range(1, 12)]
+    lines = sku_lines(months, range_of_products(RET=(5000, 2000, 0.20, "textiles")))
+    # the selected month itself has almost no refunds yet: must not matter for the rate
+    lines.loc[lines["month"] == "2026-11", "refunds"] = 0
+    p = insights.products(lines, "2026-11").set_index("sku")
+    assert abs(p.loc["RET", "refund_rate"] - 0.20) < 1e-9 and p.loc["RET", "high_refunds"]
+    assert not p.drop(index="RET")["high_refunds"].any()
+    r = [x for x in insights.product_problems(lines, "2026-11") if x["rule"] == "product_refunds"]
+    assert len(r) == 1 and r[0]["action_id"] == "check_product_returns"
+
+
+def test_categories_total_and_year_ago_change():
+    months = ["2025-11", "2026-11"]
+    lines = sku_lines(months, {"A": (1000, 400, 0.0, "cookware"), "B": (1000, 600, 0.0, "storage")})
+    lines.loc[(lines["month"] == "2026-11") & (lines["sku"] == "B"), "cogs"] = 700
+    c = insights.categories(lines, "2026-11")
+    assert list(c.index) == ["cookware", "storage", "Total"]
+    assert abs(c.loc["Total", "margin"] - 0.45) < 1e-9 and abs(c.loc["storage", "margin_change_pp"] + 10) < 1e-9
+    assert abs(c.loc["Total", "sales_share"] - 1) < 1e-9
+
+
+# ------------------------------------------------------------------------------------ executive summary
+def summary_inputs(ya=True):
+    months = ["2025-08", "2026-07", "2026-08"] if ya else ["2026-07", "2026-08"]
+    rows = []
+    for mo in months:
+        grow = 1.2 if mo == "2026-08" else 1.0
+        rows += [channel_month(mo, "webshop", nr=100000 * grow, cogs=40000 * grow),
+                 channel_month(mo, "wholesale", nr=50000, cogs=30000, ads=0)]
+    m = insights.monthly(pd.DataFrame(rows))
+    camp = insights.campaigns_monthly(pd.DataFrame(columns=["date", "platform", "campaign_name", "spend",
+                                                            "platform_revenue", "warehouse_revenue"]))
+    return m, camp
+
+
+def test_summary_compares_with_year_ago_and_names_the_driver():
+    m, camp = summary_inputs()
+    k = insights.kpis(m, camp, "2026-08", ["webshop", "wholesale"])
+    s = insights.summary(k, m, "2026-08", ["webshop", "wholesale"], pd.DataFrame())
+    assert len(s) == 3
+    assert s[0].startswith("Aug 2026: net revenue $170k, +13% vs a year ago")
+    assert s[1].startswith("Webshop drove most of the growth (+$20k)")
+    assert s[2] == "No problems above the thresholds in Aug 2026."
+
+
+def test_summary_falls_back_to_previous_period_and_reports_ongoing_issue():
+    m, camp = summary_inputs(ya=False)
+    k = insights.kpis(m, camp, "2026-08", ["webshop"])
+    probs = pd.DataFrame([{"severity": "high", "area": "campaign", "subject": "YT", "finding": "x", "rule":
+                           "campaign_break_even", "impact_usd": 900.0, "status": "ongoing", "since": "2026-01",
+                           "months": 8, "cumulative_impact": 7000.0}])
+    s = insights.summary(k, m, "2026-08", ["webshop"], probs)
+    assert "+20% vs Jul 2026" in s[0]
+    assert s[-1] == ("Nothing new needs attention in Aug 2026; the biggest open issue: YT, loses money after margin "
+                     "($900 in Aug 2026, $7,000 since Jan 2026).")
+
+
+# ------------------------------------------------------------------------------------ wholesale accounts
+def invoices_frame(spec, months=12, end="2026-11"):
+    """spec: {account: (invoices_per_month, revenue_per_invoice, cm2_margin)}; one row per invoice."""
+    rows = []
+    for acc, (n, rev, margin) in spec.items():
+        for i in range(months):
+            mo = insights.month_shift(end, -i)
+            for j in range(n):
+                rows.append({"order_id": f"{acc}-{mo}-{j}", "order_date": f"{mo}-{1 + j * (27 // n):02d}",
+                             "account_id": acc, "net_revenue": rev, "cogs": rev * (1 - margin), "shipping_cost": 0.0,
+                             "cm2": rev * margin})
+    return pd.DataFrame(rows)
+
+
+NAMES = pd.DataFrame({"account_id": list("ABCDEFGHIJ"), "account_name": [f"Acct {x}" for x in "ABCDEFGHIJ"],
+                      "country": "US", "contract_currency": "USD"})
+
+
+def test_accounts_shares_and_no_concentration_when_spread():
+    inv = invoices_frame({x: (2, 1000, 0.20) for x in "ABCDEFGHIJ"})
+    a = insights.accounts(inv, NAMES, "2026-11")
+    assert abs(a["share"].sum() - 1) < 1e-9 and abs(a.attrs["top3_share"] - 0.3) < 1e-9
+    assert not any(p["rule"] == "account_concentration" for p in insights.account_problems(inv, NAMES, "2026-11"))
+
+
+def test_concentration_is_flagged():
+    inv = invoices_frame({"A": (4, 5000, 0.20)} | {x: (1, 1000, 0.20) for x in "BCDE"})
+    p = [x for x in insights.account_problems(inv, NAMES, "2026-11") if x["rule"] == "account_concentration"]
+    assert len(p) == 1 and p[0]["severity"] == "high" and p[0]["action_id"] == "diversify_wholesale"
+
+
+def test_quiet_account_is_flagged_from_its_own_rhythm():
+    inv = invoices_frame({x: (2, 1000, 0.20) for x in "ABCDE"})
+    inv = inv[~((inv["account_id"] == "A") & (inv["order_date"] >= "2026-10-01"))]   # A stops in October
+    a = insights.accounts(inv, NAMES, "2026-11").set_index("account_id")
+    assert a.loc["A", "quiet"] and a.loc["A", "days_since"] >= 45 and not a.drop(index="A")["quiet"].any()
+    p = [x for x in insights.account_problems(inv, NAMES, "2026-11") if x["rule"] == "account_quiet"]
+    assert [x["subject"] for x in p] == ["Acct A"] and p[0]["action_id"] == "contact_quiet_account"
+
+
+def test_low_margin_account_is_flagged_with_gap_in_usd():
+    inv = invoices_frame({"A": (2, 1000, 0.10)} | {x: (2, 1000, 0.25) for x in "BCDE"})
+    a = insights.accounts(inv, NAMES, "2026-11")
+    p = [x for x in insights.account_problems(inv, NAMES, "2026-11") if x["rule"] == "account_low_margin"]
+    assert [x["subject"] for x in p] == ["Acct A"]
+    assert abs(p[0]["impact_usd"] - (a.attrs["wholesale_margin"] - 0.10) * 24000) < 0.01

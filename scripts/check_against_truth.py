@@ -77,7 +77,7 @@ def main():
 
 def check_product_lines(client, args) -> list[str]:
     """Product lines (fct_order_line_margin) must add up to the true monthly figures per channel."""
-    cols = ["gross_revenue", "discounts", "cogs"]
+    cols = ["gross_revenue", "discounts", "refunds", "cogs"]
     got = client.query(f"""
         select format_date('%Y-%m', order_date) as month, channel,
                {", ".join(f"sum({c}) as {c}" for c in cols)}

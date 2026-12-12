@@ -23,6 +23,7 @@ select
     l.quantity,
     l.line_amount * fx.usd_per_unit                 as gross_revenue,
     cast(0 as numeric)                              as discounts,
+    cast(0 as numeric)                              as refunds,
     l.quantity * c.unit_cost                        as cogs
 from lines l
 join {{ ref('stg_reference__fx_rates') }} fx

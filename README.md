@@ -64,7 +64,7 @@ flowchart LR
     STG --> INT["intermediate<br/>margin per order"]
     INT --> MARTS[(marts<br/>true margin CM1-CM3<br/>per order and product)]
     RAW --> AUDIT["Data Trust Audit<br/>6 problems sized in USD"]
-    MARTS --> SEM["semantic layer<br/>27 approved metrics"]
+    MARTS --> SEM["semantic layer<br/>53 approved metrics"]
     SEM --> MCP["MCP tools<br/>search · query · guarded SQL"]
     MCP --> AGENT(("AI analyst<br/>Claude Desktop · Claude Code"))
     MARTS --> PAGE["report page<br/>answer · cause · action"]
@@ -83,10 +83,10 @@ Everything runs on BigQuery with dbt Core; the agent uses Claude through MCP; th
 | Data generator | [`generator/`](generator) | A US home & kitchen brand, Jan 2025 to Nov 2026: 64k webshop orders, 40k Amazon orders, 650 wholesale invoices, six planted data problems and the ground truth |
 | Warehouse | [`dbt/models/`](dbt/models) | staging → intermediate → marts (per order, per product line, per day, per customer cohort); each data problem fixed where it belongs |
 | Data Trust Audit | [`dbt/models/audit/`](dbt/models/audit), [`scripts/audit_report.py`](scripts/audit_report.py) | detects every problem from raw data alone and writes a report for the client |
-| Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 50 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS, CTR, conversion rate, CPA, product margin, AOV, new customers, repeat share, nCAC...) with descriptions and owners |
+| Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 53 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS, CTR, conversion rate, CPA, product margin, product refund rate, AOV, new customers, repeat share, nCAC...) with descriptions and owners |
 | AI analyst | [`analyst/`](analyst) | `search_semantic`, `query_metrics` (MetricFlow), guarded read-only SQL; MCP server |
 | Evaluation | [`evals/`](evals) | 30 questions with computed answers; raw-tables agent vs semantic-layer agent |
-| Report page | [`app/`](app) | month view with every problem, its root cause and one action from a fixed catalog |
+| Report page | [`app/`](app) | month or week view: a three-sentence summary, headline numbers vs last year, customers and retention, products, wholesale accounts, and every problem with its root cause and one action from a fixed catalog |
 | Proof | [`scripts/check_against_truth.py`](scripts/check_against_truth.py), [`tests/`](tests) | warehouse, audit and rules checked against the ground truth |
 
 ![Report page](docs/report_page.png)
@@ -191,6 +191,14 @@ cm3 = cm2 - ad_spend
 | Campaign ROAS below break-even (1 / webshop CM2 margin), i.e. it loses money after margin | the loss in USD, and the platform's ROAS that hides it | cut or pause budget |
 | Platform claims > 120% of warehouse revenue | reported vs actual ROAS | decide on warehouse ROAS |
 | Channel CM2 margin > 1.5 pp below its 6-month average, or > 2 pp below the same month last year (slow erosion) | the cost share that grew most: discounts, COGS, shipping, payment or marketplace fees. A COGS-driven drop is split into product mix and unit cost per SKU | the matching action: reprice low-margin products (mix) or renegotiate supplier costs (unit cost) |
+| Bestseller (top 20 by net sales) whose margin after refunds is below 80% of the range's | its margin vs the range and the margin gap in USD | reprice or set a minimum margin |
+| Product refund rate > 2x the range's (settled 6-month window, at least $300 refunded) | refunds above the range rate | check reviews, listing and packaging |
+| Wholesale account above 25% of wholesale revenue, or the top 3 above 50% (last 12 months) | the account's share and revenue | reduce dependence on the largest accounts |
+| Wholesale account with 45+ days and more than 3x its usual gap since the last invoice | days since, usual gap, monthly revenue at risk | call the account |
+| Wholesale account CM2 margin > 5 pp below the average (at least 2% of revenue) | margin gap in USD | review prices, discounts and freight terms |
+
+The summary at the top of the page is three sentences built from the same numbers and rules (how we did vs a
+year ago, which channel and customer group drove it, the biggest open issue), not written by AI, so it is tested.
 
 ## Design principles
 

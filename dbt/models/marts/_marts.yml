@@ -86,9 +86,9 @@ models:
   - name: fct_order_line_margin
     description: >
       One row per order line (product) across webshop, Amazon and wholesale. Product-level gross
-      revenue, discounts, COGS and product margin in USD, dates in America/Los_Angeles. Refunds,
-      shipping and fees stay at order level (fct_order_margin), so product_margin is before refunds.
-      Use for product mix, category and SKU questions.
+      revenue, discounts, refunds, COGS and product margin in USD, dates in America/Los_Angeles.
+      Refunds are per line; shipping and fees stay at order level (fct_order_margin).
+      Use for product mix, category, SKU and refund-rate questions.
     columns:
       - name: line_id
         tests: [unique, not_null]
@@ -108,8 +108,37 @@ models:
           Quantity x unit cost valid on the order date. Null when the product has no cost for that
           date, so the not_null test is the alarm for a missing cost (orders keep their revenue).
         tests: [not_null]
+      - name: refunds
+        description: >
+          Refunds of this line, attributed to the order date (E2). A refund with a SKU goes to that line;
+          a whole-order refund is split across the lines by net sales. Wholesale has no refunds.
+        tests: [not_null]
+      - name: net_revenue
+        description: net_sales - refunds.
       - name: product_margin
-        description: net_sales - cogs.
+        description: net_sales - cogs (before refunds).
+      - name: product_margin_after_refunds
+        description: net_sales - refunds - cogs. Refunded items are not restocked, so COGS stays.
+
+  - name: dim_wholesale_accounts
+    description: >
+      One row per wholesale account (NetSuite customer) with name, country, contract currency and invoice
+      history. Join to fct_order_margin on customer_id = account_id where channel = 'wholesale' for
+      revenue, margin and concentration per account.
+    columns:
+      - name: account_id
+        tests: [unique, not_null]
+      - name: account_name
+        tests: [not_null]
+      - name: contract_currency
+        description: Currency of the contract; the reliable one for converting invoices (E3).
+        tests: [not_null]
+      - name: last_invoice_date
+        description: Latest invoice date (America/Los_Angeles). An account that stops ordering shows here first.
+      - name: lifetime_net_revenue
+        description: Net revenue of all invoices since the data starts, USD.
+      - name: lifetime_cm2
+        description: CM2 of all invoices (net revenue - COGS - freight), USD.
 
   - name: fct_customer_cohorts
     description: >

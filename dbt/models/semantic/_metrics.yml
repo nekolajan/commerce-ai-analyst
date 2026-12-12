@@ -385,3 +385,27 @@ metrics:
     type_params: {numerator: product_margin, denominator: product_net_sales}
     config: {meta: {owner: commercial}}
 
+  - name: product_refunds
+    label: Product refunds
+    description: >
+      Refunds per product, USD, attributed to the order date. Whole-order refunds are split across the
+      order's lines by net sales. Group by order_line__sku or order_line__category.
+    type: simple
+    type_params: {measure: line_refunds}
+    config: {meta: {owner: commercial}}
+
+  - name: product_refund_rate
+    label: Product refund rate
+    description: Product refunds as a share of product net sales. High values point to quality or listing problems.
+    type: ratio
+    type_params: {numerator: product_refunds, denominator: product_net_sales}
+    config: {meta: {owner: commercial}}
+
+  - name: product_margin_after_refunds
+    label: Product margin after refunds
+    description: >
+      Product net sales minus refunds minus COGS, USD. Refunded items are not restocked, so COGS stays.
+      The best single number for which products make money (before shipping and fees).
+    type: simple
+    type_params: {measure: line_margin_after_refunds}
+    config: {meta: {owner: commercial}}

@@ -161,4 +161,6 @@ semantic_models:
       - {name: line_net_sales, agg: sum, expr: net_sales, description: "Gross revenue minus discounts, before refunds."}
       - {name: line_cogs, agg: sum, expr: cogs}
       - {name: line_product_margin, agg: sum, expr: product_margin}
+      - {name: line_refunds, agg: sum, expr: refunds}
+      - {name: line_margin_after_refunds, agg: sum, expr: product_margin_after_refunds}
 

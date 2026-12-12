@@ -1,8 +1,8 @@
 """Commerce overview: answer -> root cause -> action.
 
 Reads the verified marts in BigQuery live (no copies, no exports), shows the headline numbers for a
-month or a week, what changed, retention, and every problem with its root cause and one action from a
-fixed catalog.
+month or a week, a three-sentence summary, what changed, retention, products, wholesale accounts, and every
+problem with its root cause and one action from a fixed catalog.
 
 Run:
     streamlit run app/report_page.py
@@ -88,6 +88,13 @@ html, body, .stApp, .stMarkdown, button, input, textarea, [data-testid="stDataFr
 .card .impact { text-align: right; min-width: 170px; }
 .card .impact .amount { color: #101828; font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; }
 .card .impact small { display: block; color: #667085; font-size: .74rem; line-height: 1.3; }
+.summary { background: #fff; border: 1px solid #eaecf0; border-radius: 14px; padding: 16px 22px 12px;
+  box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06); margin: 4px 0 2px;
+  border-top: 3px solid #257de0; }
+.summary .eyebrow { color: #257de0; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.summary ol { margin: 6px 0 4px 1.1rem; padding: 0; }
+.summary li { color: #101828; font-size: .96rem; line-height: 1.55; margin-bottom: 4px; padding-left: 4px; }
+.summary .foot { color: #98a2b3; font-size: .74rem; margin-top: 4px; }
 .callout { background: #eef4fd; border: 1px solid #d3e3fa; color: #14427d; border-radius: 12px;
   padding: 10px 14px; font-size: .88rem; margin-bottom: 10px; }
 </style>
@@ -111,7 +118,7 @@ def show_chart(chart):
 
 # ---------------------------------------------------------------------------------------------- data
 @st.cache_data(ttl=3600, show_spinner="Reading the marts...")
-def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def load() -> tuple[pd.DataFrame, ...]:
     from google.cloud import bigquery
     client = bigquery.Client(project=PROJECT, location=LOCATION)
     q = lambda sql: client.query(sql).to_dataframe()  # noqa: E731
@@ -120,10 +127,10 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.D
             f"platform_conversions, platform_revenue, warehouse_revenue "
             f"from `{PROJECT}.marts.fct_ad_attribution_daily`")
     audit = q(f"select * from `{PROJECT}.audit.audit_data_trust_report`")
-    lines = q(f"select format_date('%Y-%m', order_date) as month, channel, sku, category, "
-              f"sum(net_sales) as net_sales, sum(cogs) as cogs "
-              f"from `{PROJECT}.marts.fct_order_line_margin` group by 1, 2, 3, 4")
-    lines[["net_sales", "cogs"]] = lines[["net_sales", "cogs"]].astype(float)
+    lines = q(f"select format_date('%Y-%m', order_date) as month, channel, sku, product_title, category, "
+              f"sum(quantity) as units, sum(net_sales) as net_sales, sum(refunds) as refunds, sum(cogs) as cogs "
+              f"from `{PROJECT}.marts.fct_order_line_margin` group by 1, 2, 3, 4, 5")
+    lines[["units", "net_sales", "refunds", "cogs"]] = lines[["units", "net_sales", "refunds", "cogs"]].astype(float)
     cohorts = q(f"select * from `{PROJECT}.marts.fct_customer_cohorts`")
     for c in cohorts.columns:
         if c != "cohort_month":
@@ -134,7 +141,13 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.D
             if c not in ("date", "channel", "platform", "campaign_name"):
                 df[c] = df[c].astype(float)
     audit["impact_usd"] = audit["impact_usd"].astype(float)
-    return daily, ads, audit, lines, cohorts
+    wholesale = q(f"select order_id, order_date, customer_id as account_id, net_revenue, cogs, shipping_cost, cm2 "
+                  f"from `{PROJECT}.marts.fct_order_margin` where channel = 'wholesale'")
+    for c in ["net_revenue", "cogs", "shipping_cost", "cm2"]:
+        wholesale[c] = wholesale[c].astype(float)
+    accounts = q(f"select account_id, account_name, country, contract_currency "
+                 f"from `{PROJECT}.marts.dim_wholesale_accounts`")
+    return daily, ads, audit, lines, cohorts, wholesale, accounts
 
 
 def usd(x, cents=False):
@@ -258,8 +271,80 @@ def retention_heatmap(grid: pd.DataFrame, fmt: str = ".0%"):
     return (rect + text).properties(height=max(220, 26 * len(order)))
 
 
+def bold_total(row):
+    return ["font-weight: 700; background-color: #f5f7fb" if row.name == "Total" or
+            row.get("Campaign") == "Total" else "" for _ in row]
+
+
+def top_products_chart(p: pd.DataFrame):
+    """Horizontal bars, one hue (one series), value labels at the bar ends."""
+    d = p.assign(name=p["product_title"], margin_txt=p["margin"].map(lambda x: f"{x:.0%}"))
+    y = alt.Y("name:N", sort="-x", title=None, axis=alt.Axis(labelLimit=180, domain=False, ticks=False))
+    tip = [alt.Tooltip("name:N", title="Product"), alt.Tooltip("profit:Q", title="Profit", format="$,.0f"),
+           alt.Tooltip("net_sales:Q", title="Net sales", format="$,.0f"), alt.Tooltip("margin_txt:N", title="Margin")]
+    bars = alt.Chart(d).mark_bar(color=SERIES[0], cornerRadiusEnd=4, height=16).encode(
+        x=alt.X("profit:Q", title=None, axis=alt.Axis(format="$,.0f", tickCount=4, domain=False, ticks=False)),
+        y=y, tooltip=tip)
+    text = alt.Chart(d).mark_text(align="left", dx=4, fontSize=10.5, color=INK_2).encode(
+        x="profit:Q", y=y, text=alt.Text("profit:Q", format="$,.0f"))
+    return (bars + text).properties(height=300)
+
+
+def product_scatter(p: pd.DataFrame, range_margin: float):
+    """Every product: x = net sales (log), y = margin. Flagged bestsellers in the accent, the rest grey."""
+    d = p.assign(flag=p["low_margin_bestseller"].map({True: "Low-margin bestseller", False: "Other products"}),
+                 cat=p["category"].str.replace("_", " ").str.capitalize())
+    tip = [alt.Tooltip("product_title:N", title="Product"), alt.Tooltip("cat:N", title="Category"),
+           alt.Tooltip("net_sales:Q", title="Net sales", format="$,.0f"),
+           alt.Tooltip("profit:Q", title="Profit", format="$,.0f"), alt.Tooltip("margin:Q", title="Margin", format=".1%"),
+           alt.Tooltip("refund_rate:Q", title="Refund rate", format=".1%"), alt.Tooltip("sales_rank:Q", title="Sales rank")]
+    pts = alt.Chart(d).mark_circle(size=70, opacity=0.85, stroke="#ffffff", strokeWidth=1).encode(
+        x=alt.X("net_sales:Q", title="Net sales (log scale)", scale=alt.Scale(type="log"),
+                axis=alt.Axis(format="$,.0s", tickCount=5, grid=False)),
+        y=alt.Y("margin:Q", title="Margin", axis=alt.Axis(format=".0%", tickCount=5, domain=False, ticks=False)),
+        color=alt.Color("flag:N", scale=alt.Scale(domain=["Other products", "Low-margin bestseller"],
+                                                  range=[PRIOR, SERIES[1]]), legend=alt.Legend(title=None)),
+        order=alt.Order("low_margin_bestseller:N"), tooltip=tip)
+    rule = alt.Chart(pd.DataFrame({"y": [range_margin]})).mark_rule(strokeDash=[4, 4], color=INK_2).encode(y="y:Q")
+    return (rule + pts).properties(height=300)
+
+
+def account_share_chart(a: pd.DataFrame):
+    d = a.assign(flag=(a["quiet"] | a["low_margin"]).map({True: "Needs attention", False: "Other accounts"}),
+                 last=a["last_invoice"].dt.strftime("%d %b %Y"), share_txt=a["share"].map(lambda x: f"{x:.1%}"))
+    y = alt.Y("account_name:N", sort=d["account_name"].tolist(), title=None,
+              axis=alt.Axis(labelLimit=160, domain=False, ticks=False))
+    tip = [alt.Tooltip("account_name:N", title="Account"), alt.Tooltip("revenue:Q", title="Revenue", format="$,.0f"),
+           alt.Tooltip("share_txt:N", title="Share"), alt.Tooltip("last:N", title="Last invoice"),
+           alt.Tooltip("days_since:Q", title="Days since")]
+    bars = alt.Chart(d).mark_bar(cornerRadiusEnd=4, height=13).encode(
+        x=alt.X("share:Q", title=None, axis=alt.Axis(format=".0%", tickCount=4, domain=False, ticks=False)), y=y,
+        color=alt.Color("flag:N", scale=alt.Scale(domain=["Other accounts", "Needs attention"],
+                                                  range=[SERIES[0], SERIES[1]]), legend=alt.Legend(title=None)),
+        tooltip=tip)
+    text = alt.Chart(d).mark_text(align="left", dx=4, fontSize=10.5, color=INK_2).encode(
+        x="share:Q", y=y, text="share_txt:N")
+    return (bars + text).properties(height=22 * len(d) + 30)
+
+
+def account_margin_chart(a: pd.DataFrame, avg: float):
+    d = a.assign(flag=a["low_margin"].map({True: "Low margin", False: "Other accounts"}))
+    y = alt.Y("account_name:N", sort=d["account_name"].tolist(), title=None,
+              axis=alt.Axis(labelLimit=160, domain=False, ticks=False))
+    tip = [alt.Tooltip("account_name:N", title="Account"), alt.Tooltip("margin:Q", title="CM2 margin", format=".1%"),
+           alt.Tooltip("cm2:Q", title="CM2", format="$,.0f"), alt.Tooltip("revenue:Q", title="Revenue", format="$,.0f")]
+    lo = min(float(d["margin"].min()), avg) - 0.03
+    dots = alt.Chart(d).mark_circle(size=80, opacity=1, stroke="#ffffff", strokeWidth=1).encode(
+        x=alt.X("margin:Q", title=None, scale=alt.Scale(domain=[max(lo, -1), float(d["margin"].max()) + 0.03]),
+                axis=alt.Axis(format=".0%", tickCount=5, domain=False, ticks=False)), y=y,
+        color=alt.Color("flag:N", scale=alt.Scale(domain=["Other accounts", "Low margin"], range=[SERIES[0], SERIES[1]]),
+                        legend=alt.Legend(title=None)), tooltip=tip)
+    rule = alt.Chart(pd.DataFrame({"x": [avg]})).mark_rule(strokeDash=[4, 4], color=INK_2).encode(x="x:Q")
+    return (rule + dots).properties(height=22 * len(d) + 30)
+
+
 # ---------------------------------------------------------------------------------------------- header
-daily, ads, audit, lines, cohorts = load()
+daily, ads, audit, lines, cohorts, wholesale, accounts = load()
 st.markdown(
     "<div class='hero'><div class='eyebrow'>Hearth &amp; Hollow</div><h1>Commerce Overview</h1>"
     "<div class='sub'>AI-powered commerce analytics · Explore performance, uncover trends and turn data into decisions</div>"
@@ -319,6 +404,19 @@ def tiles(specs):
                 show_chart(sparkline(trend, field, fmt))
 
 
+probs = insights.problems(m_month, camp_month, None, rule_month, lines)
+if channels != CHANNELS:
+    probs = probs[(probs["area"] != "margin") | probs["subject"].isin(channels)]
+probs = insights.with_history(probs, m_month, camp_month, rule_month, lines)
+
+# ---------------------------------------------------------------------------------------------- summary
+sentences = insights.summary(k, m, period, channels, probs, label, rule_month)
+st.markdown("<div class='summary'><div class='eyebrow'>In short · " + html.escape(label(period, long=True)) + "</div><ol>"
+            + "".join(f"<li>{html.escape(x)}</li>" for x in sentences)
+            + "</ol><div class='foot'>Written by the page's rules from the numbers below, not by AI. "
+            + ("Compared with the same period a year ago." if k["year_ago_month"] else "Compared with the previous period.")
+            + "</div></div>", unsafe_allow_html=True)
+
 section("Performance", f"Headline numbers · {label(period, long=True)}",
         "Each number against the previous period and the same period last year. The line shows the last "
         f"{n_spark} {grain}s.")
@@ -354,10 +452,6 @@ if "orders" in cur:
     ])
 
 # ---------------------------------------------------------------------------------------------- what needs attention
-probs = insights.problems(m_month, camp_month, None, rule_month, lines)
-if channels != CHANNELS:
-    probs = probs[(probs["area"] != "margin") | probs["subject"].isin(channels)]
-probs = insights.with_history(probs, m_month, camp_month, rule_month, lines)
 
 IMPACT_LABELS = {
     "campaign_break_even": "lost after margin this month",
@@ -366,21 +460,32 @@ IMPACT_LABELS = {
     "data": "misstated in the sources",
     "margin_6m": "margin lost vs the 6-month average",
     "margin_yoy": "margin lost vs the same month last year",
+    "product_low_margin": "margin vs the range average this month",
+    "product_refunds": "refunds above the range rate (6 months)",
+    "account_concentration": "revenue of the largest account (12 months)",
+    "account_quiet": "usual monthly revenue at risk",
+    "account_low_margin": "margin vs the wholesale average (12 months)",
 }
 
 
 def card_html(r) -> str:
     sev_color, sev_label = SEVERITY.get(r.severity, SEVERITY["medium"])
-    st_color, st_label = STATUS.get(r.status, STATUS["ongoing"])
-    since = "" if r.status == "new" else f"<span class='meta'>· since {label(r.since)} ({int(r.months)} months)</span>"
+    status = getattr(r, "status", None)
+    since = ("" if status in ("new", None) else
+             f"<span class='meta'>· since {label(r.since)} ({int(r.months)} months)</span>")
+    st_badge = ""
+    if status in STATUS:
+        st_color, st_label = STATUS[status]
+        st_badge = f"<span class='badge' style='color:{st_color};border:1px solid {st_color}'>{st_label}</span>"
     impact = ""
     if r.impact_usd:
-        total = f"<small>{usd(r.cumulative_impact)} since {label(r.since)}</small>" if r.months > 1 else ""
+        total = (f"<small>{usd(r.cumulative_impact)} since {label(r.since)}</small>"
+                 if getattr(r, "months", 1) > 1 else "")
         impact = (f"<div class='impact'><div class='amount'>{usd(r.impact_usd)}</div>"
                   f"<small>{IMPACT_LABELS.get(r.rule, 'this month')}</small>{total}</div>")
     return (f"<div class='card' style='--accent:{sev_color}'><div class='body'><div class='head'>"
             f"<span class='badge' style='background:{sev_color};color:#fff'>{sev_label}</span>"
-            f"<span class='badge' style='color:{st_color};border:1px solid {st_color}'>{st_label}</span>"
+            f"{st_badge}"
             f"<span class='subject'>{html.escape(str(r.subject))}</span><span class='meta'>· {r.area}</span>{since}</div>"
             f"<div class='text'>{html.escape(r.finding)}<br><span class='kv'>Why</span>{html.escape(r.root_cause)}<br>"
             f"<span class='kv'>Action</span><b>{html.escape(r.action)}</b> · owner: {r.owner}</div></div>{impact}</div>")
@@ -493,12 +598,125 @@ if "webshop" in channels and not cohorts.empty:
                    "Payback = the month the margin covers the nCAC (M0 = on the first order). Empty = not reached yet.")
 
 
+# ---------------------------------------------------------------------------------------------- products
+pmonth = rule_month
+prod = insights.products(lines, pmonth, channels) if "product_title" in lines else pd.DataFrame()
+if not prod.empty:
+    win = prod.attrs["refund_window"]
+    section("Products", f"Which products make money · {label(pmonth, long=True)}",
+            "Profit = net sales − refunds − product cost (COGS), before shipping, fees and ads. Refund rates use "
+            f"{label(win[0])}–{label(win[-1])}: refunds arrive up to ~45 days after the order, so recent months "
+            "are not complete yet." + (f" Products are monthly, so this shows {label(pmonth)}, the month of the "
+                                       "selected week." if grain == "week" else ""))
+    p1, p2 = st.columns([1, 1.15])
+    with p1.container(border=True):
+        st.markdown("<div class='chart-title'>Top 10 products by profit</div><div class='chart-note'>"
+                    f"They earn {prod.head(10)['profit'].sum() / prod['profit'].sum():.0%} of the product profit "
+                    f"of {label(pmonth)}.</div>", unsafe_allow_html=True)
+        show_chart(top_products_chart(prod.head(10)))
+    with p2.container(border=True):
+        st.markdown("<div class='chart-title'>Sales vs margin, every product</div><div class='chart-note'>"
+                    f"Dashed line = range margin ({prod.attrs['range_margin']:.0%}). Orange = bestseller (top "
+                    f"{insights.BESTSELLER_TOP_N} by sales) earning less than {insights.LOW_MARGIN_FACTOR:.0%} of "
+                    "that. Hover for the product.</div>", unsafe_allow_html=True)
+        show_chart(product_scatter(prod, prod.attrs["range_margin"]))
+
+    pprobs = pd.DataFrame(insights.product_problems(lines, pmonth, channels))
+    if pprobs.empty:
+        st.markdown(f"<div class='callout'>No low-margin bestsellers and no product with refunds above "
+                    f"{insights.HIGH_REFUND_FACTOR:.0f}× the range rate "
+                    f"({prod.attrs['range_refund_rate']:.1%}) in {label(pmonth)}.</div>"
+                    if prod.attrs["range_refund_rate"] else
+                    f"<div class='callout'>No low-margin bestsellers in {label(pmonth)}.</div>", unsafe_allow_html=True)
+    if not pprobs.empty:
+        pprobs = pprobs.sort_values("impact_usd", ascending=False)
+        for r in pprobs.head(3).itertuples():
+            st.markdown(card_html(r), unsafe_allow_html=True)
+        if len(pprobs) > 3:
+            with st.expander(f"{len(pprobs) - 3} more product{'s' if len(pprobs) > 4 else ''} to review"):
+                for r in pprobs.iloc[3:].itertuples():
+                    st.markdown(card_html(r), unsafe_allow_html=True)
+
+    cat = insights.categories(lines, pmonth, channels)
+    cv = cat[["net_sales", "sales_share", "refunds", "cogs", "profit", "margin", "margin_change_pp", "refund_rate"]].rename(
+        columns={"net_sales": "Net sales", "sales_share": "Share", "refunds": "Refunds", "cogs": "COGS",
+                 "profit": "Profit", "margin": "Margin", "margin_change_pp": "Margin vs year ago",
+                 "refund_rate": "Refund rate"})
+    cv.index = [i.replace("_", " ").capitalize() if i != "Total" else i for i in cv.index]
+    cv.index.name = "Category"
+    pp = lambda x: "–" if pd.isna(x) else f"{x:+.1f} pp"  # noqa: E731
+    pct = lambda x: "–" if pd.isna(x) else f"{x:.1%}"  # noqa: E731
+    with st.container(border=True):
+        st.markdown("<div class='chart-title'>By category</div>", unsafe_allow_html=True)
+        st.dataframe(cv.style.format({"Net sales": usd, "Share": pct, "Refunds": usd, "COGS": usd, "Profit": usd,
+                                      "Margin": pct, "Margin vs year ago": pp, "Refund rate": pct})
+                     .apply(bold_total, axis=1), use_container_width=True)
+    with st.expander(f"All {len(prod)} products"):
+        pv = prod[["product_title", "category", "units", "net_sales", "refunds", "cogs", "profit", "margin",
+                   "margin_ya", "refund_rate", "sales_rank"]].copy()
+        pv["category"] = pv["category"].str.replace("_", " ").str.capitalize()
+        pv.columns = ["Product", "Category", "Units", "Net sales", "Refunds", "COGS", "Profit", "Margin",
+                      "Margin a year ago", "Refund rate", "Sales rank"]
+        st.dataframe(pv.style.format({"Units": "{:,.0f}", "Net sales": usd, "Refunds": usd, "COGS": usd,
+                                      "Profit": usd, "Margin": pct, "Margin a year ago": pct, "Refund rate": pct}),
+                     hide_index=True, use_container_width=True)
+        st.caption("Sorted by profit. Click a column header to sort. Refund rate over the settled window above.")
+
+
+# ---------------------------------------------------------------------------------------------- wholesale accounts
+if "wholesale" in channels and not wholesale.empty:
+    amonth = rule_month
+    last_day = pd.Timestamp(daily["date"].max())
+    as_of = min(insights.period_start(period) + (pd.Timedelta(days=6) if grain == "week" else pd.offsets.MonthEnd(0)),
+                last_day)
+    acc = insights.accounts(wholesale, accounts, amonth, as_of)
+    if not acc.empty:
+        at = acc.attrs
+        win = f"{label(at['window'][0])}–{label(at['window'][-1])}"
+        section("Wholesale accounts", f"Who buys, and how much they leave · {win}",
+                f"The last {insights.ACCOUNT_WINDOW_MONTHS} months, because one account orders every few weeks and a "
+                f"single month is lumpy. Margin = CM2 (net revenue − product cost − freight). Days since the last "
+                f"invoice count to {as_of:%d %b %Y}.")
+        risk = ("a concentration risk" if at["top1_share"] > insights.TOP_ACCOUNT_LIMIT
+                or at["top3_share"] > insights.TOP3_ACCOUNT_LIMIT else "no single account carries the channel")
+        st.markdown(f"<div class='callout'><b>{at['accounts']}</b> active accounts. The largest, "
+                    f"<b>{html.escape(acc.iloc[0]['account_name'])}</b>, is <b>{at['top1_share']:.0%}</b> of wholesale "
+                    f"revenue; the top 3 are <b>{at['top3_share']:.0%}</b> and the top 5 <b>{at['top5_share']:.0%}</b>: "
+                    f"{risk}. Average margin {at['wholesale_margin']:.1%}.</div>", unsafe_allow_html=True)
+        a1, a2 = st.columns(2)
+        with a1.container(border=True):
+            st.markdown("<div class='chart-title'>Share of wholesale revenue</div><div class='chart-note'>Orange = "
+                        "needs attention (quiet or low margin). Hover for revenue and last invoice.</div>",
+                        unsafe_allow_html=True)
+            show_chart(account_share_chart(acc))
+        with a2.container(border=True):
+            st.markdown("<div class='chart-title'>Margin by account (CM2 %)</div><div class='chart-note'>Same order "
+                        f"as on the left. Dashed line = all wholesale accounts ({at['wholesale_margin']:.1%}).</div>",
+                        unsafe_allow_html=True)
+            show_chart(account_margin_chart(acc, at["wholesale_margin"]))
+        aprobs = pd.DataFrame(insights.account_problems(wholesale, accounts, amonth, as_of))
+        for r in aprobs.itertuples():
+            st.markdown(card_html(r), unsafe_allow_html=True)
+        if aprobs.empty:
+            st.markdown("<div class='callout'>No quiet or low-margin account.</div>", unsafe_allow_html=True)
+        with st.expander(f"All {len(acc)} accounts"):
+            av = acc[["account_name", "country", "contract_currency", "revenue", "share", "cm2", "margin", "invoices",
+                      "change_3m", "last_invoice", "days_since", "usual_gap"]].copy()
+            av["last_invoice"] = av["last_invoice"].dt.strftime("%d %b %Y")
+            av.columns = ["Account", "Country", "Currency", "Revenue", "Share", "CM2", "Margin", "Invoices",
+                          "Last 3 months vs a year ago", "Last invoice", "Days since", "Usual gap (days)"]
+            pct = lambda x: "–" if pd.isna(x) else f"{x:.1%}"  # noqa: E731
+            st.dataframe(av.style.format({"Revenue": usd, "Share": pct, "CM2": usd, "Margin": pct,
+                                          "Last 3 months vs a year ago": lambda x: "–" if pd.isna(x) else f"{x:+.0%}",
+                                          "Usual gap (days)": "{:.0f}"}),
+                         hide_index=True, use_container_width=True)
+            st.caption(f"Revenue, CM2 and invoices over {win}. Quiet = {insights.QUIET_MIN_DAYS}+ days without an "
+                       f"invoice and more than {insights.QUIET_GAP_FACTOR}x the account's usual gap. Low margin = more "
+                       f"than {insights.ACCOUNT_MARGIN_GAP_PP:.0f} pp below the average, for accounts with at least "
+                       f"{insights.ACCOUNT_MIN_SHARE:.0%} of revenue. Single accounts swing a lot over 3 months.")
+
+
 # ---------------------------------------------------------------------------------------------- detail tables
-def bold_total(row):
-    return ["font-weight: 700; background-color: #f5f7fb" if row.name == "Total" or
-            row.get("Campaign") == "Total" else "" for _ in row]
-
-
 section("Detail", f"Margin waterfall by channel · {label(period, long=True)}",
         "From net revenue to profit after ads. The total row adds the channels; its CM3 % comes from the totals.")
 wf = insights.waterfall(m, period, channels)

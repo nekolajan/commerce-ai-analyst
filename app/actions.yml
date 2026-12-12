@@ -40,3 +40,19 @@ monitor:
   label: Monitor, no action yet
   owner: finance
   description: Worth watching, not yet worth acting on.
+check_product_returns:
+  label: Check reviews, listing and packaging of products with high returns
+  owner: commercial
+  description: A product is refunded far more often than the rest of the range; the cause is usually quality, a misleading listing or damage in transit.
+diversify_wholesale:
+  label: Reduce dependence on the largest wholesale accounts
+  owner: sales
+  description: A few accounts carry a large share of wholesale revenue; losing one would hit the business hard.
+contact_quiet_account:
+  label: Call the account before it is lost
+  owner: sales
+  description: The account has not ordered for much longer than it usually does.
+review_account_terms:
+  label: Review prices, discounts and freight terms of the account
+  owner: sales
+  description: The account earns clearly less margin than the other wholesale accounts.

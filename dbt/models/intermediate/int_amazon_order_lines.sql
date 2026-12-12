@@ -14,6 +14,13 @@ with principal as (
     group by 1, 2
 ),
 
+refunds as (
+    select order_id, sku, -sum(amount) as refunds_local
+    from {{ ref('stg_amazon__settlements') }}
+    where transaction_type = 'Refund' and amount_type = 'Principal'
+    group by 1, 2
+),
+
 order_dates as (
     select order_id, min(posted_date) as order_date
     from {{ ref('stg_amazon__settlements') }}
@@ -31,9 +38,11 @@ select
     p.quantity,
     p.gross_local * fx.usd_per_unit                         as gross_revenue,
     cast(0 as numeric)                                      as discounts,
+    coalesce(r.refunds_local, 0) * fx.usd_per_unit          as refunds,  -- order-date rate, as the order model
     p.quantity * c.unit_cost                                as cogs
 from principal p
 join order_dates d using (order_id)
+left join refunds r using (order_id, sku)
 join {{ ref('stg_reference__fx_rates') }} fx
     on fx.date = d.order_date and fx.currency = p.currency
 left join {{ ref('stg_erp__product_costs') }} c     -- no cost -> cogs null -> not_null test fails
