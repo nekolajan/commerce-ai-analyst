@@ -126,11 +126,11 @@ def cohort_value(cohorts: pd.DataFrame, horizons=(0, 1, 3, 6, 12)) -> pd.DataFra
     return pd.DataFrame(rows)
 
 
-def _problem(severity, area, subject, finding, root_cause, action_id, impact=None):
+def _problem(severity, area, subject, finding, root_cause, action_id, impact=None, rule=""):
     a = ACTIONS[action_id]
     return {"severity": severity, "area": area, "subject": subject, "finding": finding,
             "root_cause": root_cause, "action_id": action_id, "action": a["label"], "owner": a["owner"],
-            "impact_usd": impact}
+            "impact_usd": impact, "rule": rule or area}
 
 
 def campaign_problems(camp: pd.DataFrame, month: str, m: pd.DataFrame | None = None) -> list[dict]:
@@ -160,7 +160,7 @@ def campaign_problems(camp: pd.DataFrame, month: str, m: pd.DataFrame | None = N
                 f"the campaign loses ${-profit:,.0f} after margin.",
                 f"At a {margin:.1%} webshop CM2 margin, each ad dollar needs ${break_even:.2f} of revenue to pay back; "
                 f"this campaign brings ${r.roas:.2f}.{platform_view}",
-                "reduce_campaign_budget", round(-profit, 2)))
+                "reduce_campaign_budget", round(-profit, 2), rule="campaign_break_even"))
         elif r.roas < CAMPAIGN_ROAS_FLOOR * account_roas:
             platform_view = (f" The platform reports ROAS {r.platform_roas:.2f}, which hides the gap."
                              if r.platform_roas >= CAMPAIGN_ROAS_FLOOR * account_roas else "")
@@ -169,7 +169,8 @@ def campaign_problems(camp: pd.DataFrame, month: str, m: pd.DataFrame | None = N
                 f"ROAS {r.roas:.2f} vs {account_roas:.2f} for the account (spend ${r.spend:,.0f}).",
                 f"Orders attributed to the campaign return {r.roas / account_roas:.0%} of the account average "
                 f"per dollar.{platform_view}",
-                "reduce_campaign_budget", round(r.spend * account_roas - r.warehouse_revenue, 2)))
+                "reduce_campaign_budget", round(r.spend * account_roas - r.warehouse_revenue, 2),
+                rule="campaign_vs_account"))
     return out
 
 
@@ -184,7 +185,7 @@ def attribution_problems(camp: pd.DataFrame, month: str) -> list[dict]:
                 f"{platform.title()} claims {ratio:.2f}x the revenue its orders show "
                 f"(ROAS {r.platform_revenue / r.spend:.2f} reported vs {r.warehouse_revenue / r.spend:.2f} actual).",
                 "View-through and modelled conversions are counted as sales; UTM-matched orders are lower.",
-                "judge_on_warehouse_roas", round(r.platform_revenue - r.warehouse_revenue, 2)))
+                "judge_on_warehouse_roas", round(r.platform_revenue - r.warehouse_revenue, 2), rule="attribution"))
     return out
 
 
@@ -254,7 +255,7 @@ def _mix_rate_text(mr: dict) -> str:
             + (f" More low-margin sales: {detail}." if detail else ""))
 
 
-def _margin_drop(m, ch, month, base_months, lines, threshold, baseline_text):
+def _margin_drop(m, ch, month, base_months, lines, threshold, baseline_text, rule):
     """One channel's CM2 margin vs a baseline period; returns a problem when it dropped more than threshold."""
     cur = m[(m["month"] == month) & (m["channel"] == ch)]
     base = m[(m["month"].isin(base_months)) & (m["channel"] == ch)]
@@ -280,7 +281,7 @@ def _margin_drop(m, ch, month, base_months, lines, threshold, baseline_text):
     return _problem(
         "high" if drop_pp > 3 else "medium", "margin", ch,
         f"CM2 margin {cur_margin:.1%} vs {base_margin:.1%} {baseline_text} ({drop_pp:.1f} pp lower).",
-        cause, action, round(lost, 2))
+        cause, action, round(lost, 2), rule=rule)
 
 
 def margin_problems(m: pd.DataFrame, month: str, lines: pd.DataFrame | None = None) -> list[dict]:
@@ -298,11 +299,11 @@ def margin_problems(m: pd.DataFrame, month: str, lines: pd.DataFrame | None = No
         p = None
         if i >= TREND_MONTHS:
             p = _margin_drop(m, ch, month, months[i - TREND_MONTHS:i], lines, MARGIN_DROP_PP,
-                             f"average of the previous {TREND_MONTHS} months")
+                             f"average of the previous {TREND_MONTHS} months", "margin_6m")
         year_ago = month_shift(month, -12)
         if p is None and year_ago in months:
             p = _margin_drop(m, ch, month, [year_ago], lines, YOY_DROP_PP,
-                             f"in {pd.Period(year_ago, 'M').strftime('%b %Y')} (same month last year)")
+                             f"in {pd.Period(year_ago, 'M').strftime('%b %Y')} (same month last year)", "margin_yoy")
         if p:
             out.append(p)
     return out
@@ -314,7 +315,7 @@ def data_trust_problems(audit: pd.DataFrame) -> list[dict]:
         if r.severity == "high":
             out.append(_problem("high", "data", f"{r.check_id} {r.check_name}", r.finding,
                                 "Known source data problem found by the Data Trust Audit.", "fix_data_source",
-                                float(r.impact_usd)))
+                                float(r.impact_usd), rule="data"))
     return out
 
 
@@ -325,4 +326,48 @@ def problems(m: pd.DataFrame, camp: pd.DataFrame, audit: pd.DataFrame | None, mo
     order = {"high": 0, "medium": 1, "low": 2}
     rows.sort(key=lambda r: (order[r["severity"]], -(r["impact_usd"] or 0)))
     return pd.DataFrame(rows, columns=["severity", "area", "subject", "finding", "root_cause", "action",
-                                       "owner", "impact_usd", "action_id"])
+                                       "owner", "impact_usd", "action_id", "rule"])
+
+
+def with_history(probs: pd.DataFrame, m: pd.DataFrame, camp: pd.DataFrame, month: str,
+                 lines: pd.DataFrame | None = None, lookback: int = 24) -> pd.DataFrame:
+    """Mark each problem as new or ongoing.
+
+    A problem is the same one when the same subject trips the same kind of rule (a margin card from the
+    6-month and the year-over-year rule counts as one). It is ongoing when it also appeared in the
+    previous month; the streak goes back month by month until a month without it. Adds: status
+    ("new" / "worse" / "ongoing"; worse = ongoing but higher severity than last month), since (first
+    month of the streak), months (length incl. this month) and cumulative_impact (summed over the streak).
+    """
+    out = probs.copy()
+    out["key"] = out["area"] + "|" + out["subject"]
+    out["status"], out["since"], out["months"], out["cumulative_impact"] = "new", month, 1, out["impact_usd"]
+    if out.empty:
+        return out.drop(columns="key")
+    months = sorted(m["month"].unique())
+    i = months.index(month)
+    open_keys = set(out["key"])
+    streak = {k: {"since": month, "months": 1, "impact": float(out.loc[out["key"] == k, "impact_usd"].fillna(0).iloc[0]),
+                  "last_severity": None} for k in open_keys}
+    for prev in reversed(months[max(0, i - lookback):i]):
+        if not open_keys:
+            break
+        p = problems(m, camp, None, prev, lines)
+        found = dict(zip(p["area"] + "|" + p["subject"], p["impact_usd"].fillna(0)))
+        severity = dict(zip(p["area"] + "|" + p["subject"], p["severity"]))
+        for k in list(open_keys):
+            if k in found:
+                if streak[k]["last_severity"] is None:
+                    streak[k]["last_severity"] = severity[k]
+                streak[k]["since"], streak[k]["months"] = prev, streak[k]["months"] + 1
+                streak[k]["impact"] += float(found[k])
+            else:
+                open_keys.discard(k)
+    rank = {"high": 0, "medium": 1, "low": 2}
+    for k, v in streak.items():
+        sel = out["key"] == k
+        worse = v["last_severity"] is not None and rank[out.loc[sel, "severity"].iloc[0]] < rank[v["last_severity"]]
+        out.loc[sel, "status"] = "new" if v["months"] == 1 else "worse" if worse else "ongoing"
+        out.loc[sel, "since"], out.loc[sel, "months"], out.loc[sel, "cumulative_impact"] = \
+            v["since"], v["months"], round(v["impact"], 2)
+    return out.drop(columns="key")

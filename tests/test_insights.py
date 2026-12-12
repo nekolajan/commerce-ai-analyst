@@ -157,3 +157,19 @@ def test_cohort_value_payback_and_ltv():
     assert v["payback_month"] == 3 and v["m1"] == 18.0
     assert pd.isna(v["m12"])                                  # the cohort has not reached 12 months yet
     assert v["ltv_cac_horizon"] == 6 and abs(v["ltv_cac"] - 30 / 25) < 1e-9
+
+
+def test_problem_history_new_ongoing_and_worse():
+    # wholesale COGS jumps in the last two months: medium first, then high
+    rows = [channel_month(mo, "wholesale") for mo in MONTHS[:-2]]
+    rows.append(channel_month(MONTHS[-2], "wholesale", cogs=42000))    # ~2 pp -> medium
+    rows.append(channel_month(MONTHS[-1], "wholesale", cogs=45000))    # ~5 pp -> high
+    m = insights.monthly(pd.DataFrame(rows))
+    camp = pd.DataFrame(columns=["month", "platform", "campaign_name", "spend", "warehouse_revenue",
+                                 "platform_revenue", "platform_roas", "roas"])
+    first = insights.with_history(insights.problems(m, camp, None, MONTHS[-2]), m, camp, MONTHS[-2])
+    assert first.iloc[0]["status"] == "new" and first.iloc[0]["months"] == 1
+    last = insights.with_history(insights.problems(m, camp, None, MONTHS[-1]), m, camp, MONTHS[-1])
+    r = last.iloc[0]
+    assert r["status"] == "worse" and r["since"] == MONTHS[-2] and r["months"] == 2
+    assert r["cumulative_impact"] == round(first.iloc[0]["impact_usd"] + r["impact_usd"], 2)

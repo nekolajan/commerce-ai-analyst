@@ -179,11 +179,16 @@ months = sorted(m["month"].unique())
 
 # --------------------------------------------------------------------------- header + controls
 head, c1, c2 = st.columns([2.2, 1, 2.2], vertical_alignment="bottom")
-head.title("Commercial health")
+head.title("Commerce Overview")
 month = c1.selectbox("Month", months[::-1], index=0, format_func=month_label)
 channels = c2.multiselect("Channels", CHANNELS, default=CHANNELS)
-st.markdown("<div class='subtitle'>Hearth &amp; Hollow · USD · America/Los_Angeles calendar · live from the "
-            "verified marts in BigQuery (matched to the ground truth to the cent)</div>", unsafe_allow_html=True)
+st.markdown(
+    "<div class='subtitle'>"
+    "AI-powered commerce analytics · "
+    "Explore performance, uncover trends and turn data into decisions"
+    "</div>",
+    unsafe_allow_html=True
+)
 
 # --------------------------------------------------------------------------- headline numbers + 12-month trend
 k = insights.kpis(m, camp, month, channels)
@@ -225,18 +230,17 @@ tiles([
      "Contribution margin 3: net revenue minus COGS, shipping, payment and marketplace fees and ad spend.", "$,.0f"),
     ("Profit margin after ads", "cm3_margin", f"{cur['cm3_margin']:.1%}" if cur["cm3_margin"] else "–", False,
      "CM3 as a share of net revenue.", ".1%"),
-    ("Revenue per ad dollar (MER)", "mer", f"${cur['mer']:.2f}" if cur["mer"] else "–", True,
+    ("Marketing efficiency (MER)", "mer", f"${cur['mer']:.2f}" if cur["mer"] else "–", True,
      "Marketing efficiency ratio: net revenue of the selected channels per dollar of total ad spend. "
      "Does not depend on attribution.", "$.2f"),
-    ("Ad return, actual (ROAS)", "roas", f"${cur['roas']:.2f}" if cur["roas"] else "–", True,
+    ("Attributed ROAS", "roas", f"${cur['roas']:.2f}" if cur["roas"] else "–", True,
      f"Revenue of UTM-matched orders per ad dollar. The platforms report ${cur['platform_roas']:.2f}."
      if cur["platform_roas"] else "Revenue of UTM-matched orders per ad dollar.", "$.2f"),
 ])
 
 if "orders" in cur:
-    st.markdown("<div class='section'>Customers · webshop</div><div class='section-note'>Revenue = orders × "
-                "average order value; orders = new customers + returning customers. Shows whether a change "
-                "comes from acquisition, retention or basket size.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section'>Customers · webshop</div><div class='section-note'>Understand what "
+                "drives revenue growth: customer acquisition, repeat purchases and average order value.</div>", unsafe_allow_html=True)
     tiles([
         ("Orders", "orders", f"{cur['orders']:,.0f}", True, "Webshop orders.", ",.0f"),
         ("Average order value", "aov", f"${cur['aov']:.2f}" if cur["aov"] else "–", True,
@@ -253,32 +257,65 @@ if "orders" in cur:
 probs = insights.problems(m, camp, None, month, lines)
 if channels != CHANNELS:
     probs = probs[(probs["area"] != "margin") | probs["subject"].isin(channels)]
-st.markdown(f"<div class='section'>Needs attention in {month_label(month)}</div>"
-            "<div class='section-note'>What happened, why, and the one action from the catalog. "
-            "Highest severity first.</div>", unsafe_allow_html=True)
-if probs.empty:
-    st.success("No problems above the thresholds this month.")
-# What the USD figure on a card means depends on the problem type (default: the margin rules).
+probs = insights.with_history(probs, m, camp, month, lines)
+
+# What the USD figure means depends on the rule that raised the problem.
 IMPACT_LABELS = {
-    "reduce_campaign_budget": "lost after margin this month",
-    "judge_on_warehouse_roas": "revenue over-claimed by the platform",
-    "fix_data_source": "misstated in the sources",
+    "campaign_break_even": "lost after margin this month",
+    "campaign_vs_account": "below the account average this month",
+    "attribution": "revenue over-claimed by the platform",
+    "data": "misstated in the sources",
+    "margin_6m": "margin lost vs the 6-month average",
+    "margin_yoy": "margin lost vs the same month last year",
 }
-for r in probs.itertuples():
+STATUS = {"new": ("#257de0", "New"), "worse": ("#dc3c3d", "Worse")}
+
+
+def problem_card(r):
+    """Full card: what happened, why, the action, and the impact."""
     with st.container(border=True):
         bg, fg, label = SEVERITY.get(r.severity, SEVERITY["medium"])
+        sc, st_label = STATUS.get(r.status, ("#666666", "Ongoing"))
+        since = "" if r.status == "new" else f"<span class='card-meta'>· since {month_label(r.since)} ({r.months} months)</span>"
         left_col, right_col = st.columns([5, 1])
         left_col.markdown(
             f"<span class='badge' style='background:{bg};color:{fg}'>● {label}</span>"
-            f"<span class='card-title'>{r.subject}</span><span class='card-meta'>· {r.area}</span>",
+            f"<span class='badge' style='background:transparent;color:{sc};border:1px solid {sc}'>{st_label}</span>"
+            f"<span class='card-title'>{r.subject}</span><span class='card-meta'>· {r.area}</span>{since}",
             unsafe_allow_html=True)
         left_col.markdown(f"{r.finding}  \n<span class='kv'>Why</span>&nbsp; {r.root_cause}  \n"
                           f"<span class='kv'>Action</span>&nbsp; **{r.action}** · owner: {r.owner}",
                           unsafe_allow_html=True)
         if r.impact_usd:
+            total = (f"<small>{usd(r.cumulative_impact)} since {month_label(r.since)}</small>"
+                     if r.months > 1 else "")
             right_col.markdown(f"<div class='impact'>{usd(r.impact_usd)}"
-                               f"<small>{IMPACT_LABELS.get(r.action_id, 'margin lost vs the 6-month average')}</small></div>",
+                               f"<small>{IMPACT_LABELS.get(r.rule, 'this month')}</small>{total}</div>",
                                unsafe_allow_html=True)
+
+
+fresh = probs[probs["status"].isin(["new", "worse"])]
+ongoing = probs[probs["status"] == "ongoing"]
+st.markdown(f"<div class='section'>Needs attention in {month_label(month)}</div>"
+            "<div class='section-note'>New or worse than last month: what happened, why, and the one action "
+            "from the catalog. Highest severity first.</div>", unsafe_allow_html=True)
+if probs.empty:
+    st.success("No problems above the thresholds this month.")
+elif fresh.empty:
+    st.info(f"Nothing new or worse in {month_label(month)}. The ongoing problems below are still open.")
+for r in fresh.itertuples():
+    problem_card(r)
+
+if not ongoing.empty:
+    st.markdown("<div class='section' style='font-size:1rem'>Ongoing</div><div class='section-note'>Open for "
+                "more than one month and not worse than last month. Expand for the full card.</div>",
+                unsafe_allow_html=True)
+    for r in ongoing.itertuples():
+        _, _, label = SEVERITY.get(r.severity, SEVERITY["medium"])
+        cost = f" · {usd(r.cumulative_impact)} so far" if r.impact_usd else ""
+        with st.expander(f"{label} · {r.subject} · since {month_label(r.since)} ({r.months} months){cost}"):
+            problem_card(r)
+
 with st.expander("How problems are detected"):
     st.caption(
         f"Campaigns with ≥ ${insights.CAMPAIGN_MIN_SPEND:,} spend whose ROAS is below break-even "
