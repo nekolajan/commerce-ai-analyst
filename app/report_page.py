@@ -1,7 +1,8 @@
-"""Commercial health report: answer -> root cause -> action.
+"""Commerce overview: answer -> root cause -> action.
 
 Reads the verified marts in BigQuery live (no copies, no exports), shows the headline numbers for a
-month and lists every problem with its root cause and one action from a fixed catalog.
+month or a week, what changed, retention, and every problem with its root cause and one action from a
+fixed catalog.
 
 Run:
     streamlit run app/report_page.py
@@ -9,10 +10,12 @@ Settings (env): COMMERCE_PROJECT (default ai-project-20260601), COMMERCE_LOCATIO
 """
 from __future__ import annotations
 
+import html
 import os
 import sys
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -23,37 +26,90 @@ PROJECT = os.environ.get("COMMERCE_PROJECT", "ai-project-20260601")
 LOCATION = os.environ.get("COMMERCE_LOCATION", "EU")
 CHANNELS = ["webshop", "amazon_us", "amazon_ca", "amazon_uk", "wholesale"]
 
-st.set_page_config(page_title="Hearth & Hollow: commercial health", layout="wide")
+st.set_page_config(page_title="Hearth & Hollow · Commerce Overview", layout="wide")
 
-# Chart colors from the validated reference palette (dataviz skill): categorical slots in fixed order,
-# recessive grey chrome, status colors reserved for severity.
+# ---------------------------------------------------------------------------------------------- design
+# Data colors: the validated reference palette (dataviz skill), categorical slots in fixed order.
+# UI chrome: a slate/indigo system (navy header, white cards, soft shadows); status colors are reserved
+# for good/bad and severity and always come with a text label or an arrow.
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 CHANNEL_COLORS = dict(zip(CHANNELS, SERIES))
-INK, INK_2, GRID, MUTED = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-SEVERITY = {"high": ("#dc3c3d", "#ffffff", "High"), "medium": ("#fbb315", "#0b0b0b", "Medium")}
+BLUES = ["#eef4fd", "#d3e3fa", "#a9c9f5", "#73a8ee", "#3d86e4", "#1f63b8", "#14427d"]   # sequential, light->dark
+INK, INK_2, GRID, MUTED, PRIOR = "#101828", "#667085", "#eef0f4", "#d0d5dd", "#98a2b3"
+SEVERITY = {"high": ("#d92d20", "High"), "medium": ("#f79009", "Medium")}
+STATUS = {"new": ("#257de0", "New"), "worse": ("#d92d20", "Worse"), "ongoing": ("#667085", "Ongoing")}
 
 st.markdown("""
 <style>
-.block-container {padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1320px;}
-h1 {font-weight: 650; letter-spacing: -0.02em; margin-bottom: 0;}
-.subtitle {color: #666; font-size: 0.95rem; margin: 0.1rem 0 1.2rem;}
-.section {font-size: 1.15rem; font-weight: 650; letter-spacing: -0.01em; margin: 2rem 0 0.2rem;}
-.section-note {color: #666; font-size: 0.85rem; margin-bottom: 0.6rem;}
-[data-testid="stMetricValue"] {font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em;}
-[data-testid="stMetricLabel"] p {font-size: 0.85rem; color: #666;}
-[data-testid="stMetricDelta"] {font-size: 0.82rem;}
-[data-testid="stVerticalBlockBorderWrapper"] {border-radius: 12px; background: #ffffff;}
-.badge {display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 0.72rem;
-        font-weight: 650; letter-spacing: 0.02em; margin-right: 0.5rem; vertical-align: 2px;}
-.card-title {font-weight: 650; font-size: 1.02rem;}
-.card-meta {color: #666; font-size: 0.8rem; margin-left: 0.3rem;}
-.impact {text-align: right; font-size: 1.35rem; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2;}
-.impact small {display: block; color: #666; font-size: 0.75rem; font-weight: 400;}
-.kv {color: #666; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600;}
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+html, body, .stApp, .stMarkdown, button, input, textarea, [data-testid="stDataFrame"] {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.stApp { background: #f5f7fb; }
+.block-container { padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1360px; }
+[data-testid="stVerticalBlockBorderWrapper"] { background: #ffffff; border: 1px solid #eaecf0 !important;
+  border-radius: 14px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06); }
+
+.hero { background: linear-gradient(120deg, #0b1530 0%, #14295c 55%, #1f4fa8 100%); color: #fff;
+  border-radius: 18px; padding: 22px 28px 20px; margin-bottom: 14px; }
+.hero .eyebrow { color: #9db8ef; font-size: .74rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.hero h1 { color: #fff; font-size: 1.85rem; font-weight: 700; letter-spacing: -.02em; margin: 2px 0 4px; padding: 0; }
+.hero .sub { color: #c7d3ec; font-size: .92rem; }
+.hero .chips { margin-top: 12px; }
+.hero .chip { display: inline-block; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.16);
+  color: #e6ecf8; border-radius: 999px; padding: 2px 11px; font-size: .75rem; margin: 0 6px 4px 0; }
+
+.section { margin: 2.1rem 0 .7rem; }
+.section .eyebrow { color: #257de0; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.section .title { color: #101828; font-size: 1.22rem; font-weight: 650; letter-spacing: -.01em; }
+.section .note { color: #667085; font-size: .86rem; margin-top: 2px; }
+.chart-title { color: #101828; font-weight: 600; font-size: .95rem; }
+.chart-note { color: #667085; font-size: .8rem; margin-bottom: 4px; }
+
+.kpi-label { color: #475467; font-size: .82rem; font-weight: 500; }
+.kpi-label .info { color: #98a2b3; cursor: help; margin-left: 3px; }
+.kpi-value { color: #101828; font-size: 1.72rem; font-weight: 650; letter-spacing: -.02em; margin: 2px 0 6px; }
+.pill-row { font-size: .76rem; color: #667085; margin-bottom: 3px; white-space: nowrap; }
+.pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-weight: 600; margin-right: 5px; }
+.pill.good { background: #ecfdf3; color: #067647; }
+.pill.bad { background: #fef3f2; color: #b42318; }
+.pill.flat { background: #f2f4f7; color: #475467; }
+
+.card { background: #fff; border: 1px solid #eaecf0; border-left: 4px solid var(--accent);
+  border-radius: 12px; padding: 14px 18px; margin-bottom: 10px;
+  box-shadow: 0 1px 2px rgba(16,24,40,.04); display: flex; gap: 18px; }
+.card .body { flex: 1; }
+.card .head { margin-bottom: 4px; }
+.badge { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: .7rem; font-weight: 650;
+  letter-spacing: .02em; margin-right: 6px; vertical-align: 2px; }
+.card .subject { font-weight: 650; color: #101828; }
+.card .meta { color: #667085; font-size: .8rem; margin-left: 4px; }
+.card .text { color: #344054; font-size: .88rem; line-height: 1.5; }
+.card .kv { color: #667085; font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; margin-right: 6px; }
+.card .impact { text-align: right; min-width: 170px; }
+.card .impact .amount { color: #101828; font-size: 1.3rem; font-weight: 700; letter-spacing: -.01em; }
+.card .impact small { display: block; color: #667085; font-size: .74rem; line-height: 1.3; }
+.callout { background: #eef4fd; border: 1px solid #d3e3fa; color: #14427d; border-radius: 12px;
+  padding: 10px 14px; font-size: .88rem; margin-bottom: 10px; }
 </style>
 """, unsafe_allow_html=True)
 
 
+
+def style(chart):
+    """Shared chart styling (Inter, transparent background, recessive axes). Charts are drawn with
+    theme=None so Streamlit's own chart theme does not override it."""
+    return (chart.configure(font="Inter", background="transparent")
+            .configure_view(strokeWidth=0)
+            .configure_axis(labelColor=INK_2, titleColor=INK_2, gridColor=GRID, domainColor=MUTED, tickColor=MUTED,
+                            labelFontSize=11, titleFontSize=11, titleFontWeight=500)
+            .configure_legend(labelColor=INK_2, labelFontSize=11, orient="top", title=None))
+
+
+def show_chart(chart):
+    st.altair_chart(style(chart), use_container_width=True, theme=None)
+
+
+# ---------------------------------------------------------------------------------------------- data
 @st.cache_data(ttl=3600, show_spinner="Reading the marts...")
 def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     from google.cloud import bigquery
@@ -69,8 +125,9 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.D
               f"from `{PROJECT}.marts.fct_order_line_margin` group by 1, 2, 3, 4")
     lines[["net_sales", "cogs"]] = lines[["net_sales", "cogs"]].astype(float)
     cohorts = q(f"select * from `{PROJECT}.marts.fct_customer_cohorts`")
-    for c in ("cumulative_cm2_per_customer", "ncac", "cm2", "net_revenue", "cumulative_cm2", "cohort_ad_spend"):
-        cohorts[c] = cohorts[c].astype(float)
+    for c in cohorts.columns:
+        if c != "cohort_month":
+            cohorts[c] = cohorts[c].astype(float)
     cohorts["cohort_month"] = pd.to_datetime(cohorts["cohort_month"]).dt.strftime("%Y-%m")
     for df in (daily, ads):
         for c in df.columns:
@@ -80,149 +137,191 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.D
     return daily, ads, audit, lines, cohorts
 
 
-def usd(x):
-    if x is None or pd.isna(x):
+def usd(x, cents=False):
+    if x is None or pd.isna(x) or (round(x) == 0 and not cents):
         return "–"
-    if round(x) == 0:
-        return "–"
-    return f"−${-x:,.0f}" if x < 0 else f"${x:,.0f}"
+    s = f"${abs(x):,.2f}" if cents else f"${abs(x):,.0f}"
+    return f"−{s}" if x < 0 else s
 
 
-def month_label(mo: str | None) -> str:
-    return pd.to_datetime(mo + "-01").strftime("%b %Y") if mo else ""
+def ratio(x):
+    """ROAS / MER: dollars of revenue per dollar of ad spend, shown as a multiple."""
+    return "–" if x is None or pd.isna(x) else f"{x:.2f}x"
 
 
-def delta(cur, prev, pct=True, vs=""):
-    """Signed change vs the previous month, e.g. '+4.2% vs Aug 2026' (Streamlit colors it by the sign)."""
-    if cur is None or prev is None or pd.isna(cur) or pd.isna(prev) or prev == 0:
-        return None
-    change = f"{(cur / prev - 1):+.1%}" if pct else f"{(cur - prev) * 100:+.1f} pp"
-    return f"{change} vs {vs}" if vs else change
+def label(key, long=False):
+    return insights.period_label(key, long)
 
 
-def sparkline(values: pd.DataFrame, field: str, fmt: str):
-    """12-month trend in a de-emphasis grey; the selected month is the blue dot."""
-    import altair as alt
-    base = alt.Chart(values).encode(
-        x=alt.X("month:N", sort=None, axis=None),
-        y=alt.Y(f"{field}:Q", axis=None, scale=alt.Scale(zero=False)),
-        tooltip=[alt.Tooltip("label:N", title="Month"), alt.Tooltip(f"{field}:Q", title="Value", format=fmt)])
-    line = base.mark_line(strokeWidth=2, color=MUTED, interpolate="monotone")
-    dot = base.transform_filter(alt.datum.selected).mark_circle(size=64, color=SERIES[0])
-    return (line + dot).properties(height=46).configure_view(strokeWidth=0)
+def section(eyebrow, title, note=""):
+    st.markdown(f"<div class='section'><div class='eyebrow'>{eyebrow}</div><div class='title'>{title}</div>"
+                f"<div class='note'>{note}</div></div>", unsafe_allow_html=True)
 
 
-def yoy_text(cur, ya, pct=True, label="", inverse=False):
-    """Colored year-over-year line under a tile, e.g. ':green[▲ +36.6%] vs Jan 2025'.
-    inverse: lower is better (costs), so a fall is green."""
-    if cur is None or ya is None or pd.isna(cur) or pd.isna(ya) or ya == 0:
-        return "Year over year: no data a year ago"
-    change = (cur / ya - 1) if pct else (cur - ya)
+def pill(cur, base, pct=True, vs="", inverse=False):
+    """'▲ +10.0%  vs Aug 2026' as a green / red / grey pill. inverse: lower is better (costs)."""
+    if cur is None or base is None or pd.isna(cur) or pd.isna(base) or base == 0:
+        return f"<div class='pill-row'><span class='pill flat'>n/a</span>vs {vs or 'earlier'}</div>"
+    change = (cur / base - 1) if pct else (cur - base)
     text = f"{change:+.1%}" if pct else f"{change * 100:+.1f} pp"
-    good = (change < 0) if inverse else (change > 0)
     arrow = "▲" if change > 0 else "▼" if change < 0 else "■"
-    color = "gray" if change == 0 else ("green" if good else "red")
-    return f":{color}[{arrow} {text}] vs {label}"
+    kind = "flat" if abs(change) < 1e-9 else ("good" if (change < 0) == inverse else "bad")
+    return f"<div class='pill-row'><span class='pill {kind}'>{arrow} {text}</span>vs {vs}</div>"
 
 
-MONTH_ORDER = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+# ---------------------------------------------------------------------------------------------- charts
+def sparkline(values: pd.DataFrame, field: str, fmt: str):
+    """Recent trend in grey; the selected period is the blue dot."""
+    base = alt.Chart(values).encode(
+        x=alt.X("key:N", sort=None, axis=None),
+        y=alt.Y(f"{field}:Q", axis=None, scale=alt.Scale(zero=False)),
+        tooltip=[alt.Tooltip("label:N", title="Period"), alt.Tooltip(f"{field}:Q", title="Value", format=fmt)])
+    area = base.mark_area(color=SERIES[0], opacity=0.07, interpolate="monotone")
+    line = base.mark_line(strokeWidth=2, color=PRIOR, interpolate="monotone")
+    dot = base.transform_filter(alt.datum.selected).mark_circle(size=70, color=SERIES[0], opacity=1)
+    return (area + line + dot).properties(height=48)
 
 
-def yoy_chart(df: pd.DataFrame, field: str, title: str, fmt: str, selected: str):
-    """One line per year over Jan..Dec, so a month is compared with the same month last year.
-    The latest year is the accent; earlier years recede to grey. The dot marks the selected month."""
-    import altair as alt
+def yoy_chart(df: pd.DataFrame, field: str, title: str, fmt: str, selected: str, grain: str):
+    """One line per year over Jan..Dec (or week 1..53): a period sits above the same period last year.
+    The latest year is the accent, earlier years recede to grey; the dot is the selected period."""
     d = df[["month", field]].copy()
     d["year"] = d["month"].str[:4]
-    d["mon"] = pd.to_datetime(d["month"] + "-01").dt.strftime("%b")
+    if grain == "week":
+        d["x"] = d["month"].str[-2:].astype(int)
+        x = alt.X("x:Q", title="ISO week", scale=alt.Scale(domain=[1, 53]), axis=alt.Axis(tickCount=13, grid=False))
+    else:
+        d["x"] = pd.to_datetime(d["month"] + "-01").dt.strftime("%b")
+        x = alt.X("x:N", sort=insights_month_order(), title=None, axis=alt.Axis(labelAngle=0, grid=False))
     years = sorted(d["year"].unique())
-    colors = ["#9c9c9c"] * (len(years) - 1) + [SERIES[0]]
-    c = alt.Color("year:N", title=None, scale=alt.Scale(domain=years, range=colors),
-                  legend=alt.Legend(orient="top", labelColor=INK_2, symbolType="stroke", symbolStrokeWidth=2))
-    x = alt.X("mon:N", sort=MONTH_ORDER, title=None,
-              axis=alt.Axis(labelColor=INK_2, tickColor=MUTED, domainColor=MUTED, labelAngle=0))
-    yy = alt.Y(f"{field}:Q", title=title, axis=alt.Axis(format=fmt, labelColor=INK_2, titleColor=INK_2,
-                                                        gridColor=GRID, domain=False, ticks=False, tickCount=5))
-    tip = [alt.Tooltip("mon:N", title="Month"), alt.Tooltip("year:N", title="Year"),
-           alt.Tooltip(f"{field}:Q", title=title, format=fmt)]
-    lines = alt.Chart(d).mark_line(strokeWidth=2, interpolate="monotone").encode(x=x, y=yy, color=c)
-    pts = alt.Chart(d).mark_circle(size=40, opacity=0.001).encode(x=x, y=yy, tooltip=tip)
-    sel = alt.Chart(d[d["month"] == selected]).mark_circle(size=80, color=SERIES[0]).encode(x=x, y=yy, tooltip=tip)
-    return (lines + pts + sel).properties(height=280).configure_view(strokeWidth=0)
+    color = alt.Color("year:N", scale=alt.Scale(domain=years, range=[PRIOR] * (len(years) - 1) + [SERIES[0]]),
+                      legend=alt.Legend(symbolType="stroke", symbolStrokeWidth=2))
+    y = alt.Y(f"{field}:Q", title=title, axis=alt.Axis(format=fmt, tickCount=5, domain=False, ticks=False))
+    tip = [alt.Tooltip("month:N", title="Period"), alt.Tooltip(f"{field}:Q", title=title, format=fmt)]
+    lines = alt.Chart(d).mark_line(strokeWidth=2.2, interpolate="monotone").encode(x=x, y=y, color=color)
+    hover = alt.Chart(d).mark_circle(size=60, opacity=0.001).encode(x=x, y=y, tooltip=tip)
+    sel = alt.Chart(d[d["month"] == selected]).mark_circle(size=90, color=SERIES[0]).encode(x=x, y=y, tooltip=tip)
+    return (lines + hover + sel).properties(height=270)
 
 
-def line_chart(df: pd.DataFrame, y: str, color: str, y_title: str, y_format: str, domain, colors, selected: str):
-    """Thin lines, recessive axes, a crosshair-style tooltip and a rule at the selected month."""
-    import altair as alt
-    x = alt.X("date:T", title=None, axis=alt.Axis(format="%b %y", labelColor=INK_2, tickColor=MUTED,
-                                                    domainColor=MUTED, grid=False, labelAngle=0))
-    yy = alt.Y(f"{y}:Q", title=y_title, axis=alt.Axis(format=y_format, labelColor=INK_2, titleColor=INK_2,
-                                                      gridColor=GRID, domain=False, ticks=False, tickCount=5))
-    c = alt.Color(f"{color}:N", title=None, scale=alt.Scale(domain=domain, range=colors),
-                  legend=alt.Legend(orient="top", labelColor=INK_2, symbolType="stroke", symbolStrokeWidth=2))
-    lines = alt.Chart(df).mark_line(strokeWidth=2, interpolate="monotone").encode(x=x, y=yy, color=c)
-    hover = alt.selection_point(fields=["date"], nearest=True, on="pointerover", empty=False)
-    points = alt.Chart(df).mark_circle(size=60).encode(
-        x="date:T", y=f"{y}:Q", color=c,
-        opacity=alt.condition(hover, alt.value(1), alt.value(0)),
-        tooltip=[alt.Tooltip("date:T", title="Month", format="%b %Y"), alt.Tooltip(f"{color}:N", title=""),
-                 alt.Tooltip(f"{y}:Q", title=y_title, format=y_format)]).add_params(hover)
-    rule = alt.Chart(pd.DataFrame({"date": [pd.to_datetime(selected + "-01")]})).mark_rule(
-        color=MUTED, strokeDash=[4, 4]).encode(x="date:T")
-    return (rule + lines + points).properties(height=300).configure_view(strokeWidth=0)
+def insights_month_order():
+    return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
+def line_chart(df: pd.DataFrame, y: str, color: str, y_title: str, y_format: str, domain, colors, selected_date):
+    """Thin lines, recessive axes, hover tooltips and a dashed rule at the selected period."""
+    x = alt.X("date:T", title=None, axis=alt.Axis(format="%b %y", labelAngle=0, grid=False))
+    yy = alt.Y(f"{y}:Q", title=y_title, axis=alt.Axis(format=y_format, tickCount=5, domain=False, ticks=False))
+    c = alt.Color(f"{color}:N", scale=alt.Scale(domain=domain, range=colors),
+                  legend=alt.Legend(symbolType="stroke", symbolStrokeWidth=2))
+    lines = alt.Chart(df).mark_line(strokeWidth=2.2, interpolate="monotone").encode(x=x, y=yy, color=c)
+    tip = [alt.Tooltip("date:T", title="Period", format="%d %b %Y"), alt.Tooltip(f"{color}:N", title=""),
+           alt.Tooltip(f"{y}:Q", title=y_title, format=y_format)]
+    pts = alt.Chart(df).mark_circle(size=50, opacity=0.001).encode(x="date:T", y=f"{y}:Q", tooltip=tip)
+    rule = alt.Chart(pd.DataFrame({"date": [selected_date]})).mark_rule(color=PRIOR, strokeDash=[4, 4]).encode(x="date:T")
+    return (rule + lines + pts).properties(height=270)
+
+
+def channel_margin_chart(cur_df: pd.DataFrame, ya_df: pd.DataFrame, period_text: str, ya_text: str):
+    """CM2 % per channel: a bar for the selected period, a dark tick for the same period last year."""
+    d = cur_df.assign(when=period_text)
+    ticks = ya_df.assign(when=ya_text)
+    y = alt.Y("channel:N", sort=CHANNELS, title=None, axis=alt.Axis(domain=False, ticks=False))
+    x = alt.X("margin:Q", title="CM2 % of net revenue", axis=alt.Axis(format=".0%", tickCount=5))
+    tip = [alt.Tooltip("channel:N"), alt.Tooltip("when:N", title=""), alt.Tooltip("margin:Q", title="CM2 %", format=".1%"),
+           alt.Tooltip("net_revenue:Q", title="Net revenue", format="$,.0f")]
+    bars = alt.Chart(d).mark_bar(cornerRadiusEnd=4, height=18).encode(
+        x=x, y=y, color=alt.Color("channel:N", scale=alt.Scale(domain=CHANNELS, range=SERIES), legend=None),
+        tooltip=tip)
+    labels = alt.Chart(d).mark_text(align="left", dx=6, color=INK, fontSize=11, fontWeight=600).encode(
+        x=x, y=y, text=alt.Text("margin:Q", format=".1%"))
+    tick = alt.Chart(ticks).mark_tick(color=INK, thickness=2, size=24).encode(x=x, y=y, tooltip=tip)
+    return (bars + tick + labels).properties(height=230)
+
+
+def retention_heatmap(grid: pd.DataFrame, fmt: str = ".0%"):
+    """Cohort x months since the first order; sequential blues, value printed in each cell."""
+    g = grid.copy()
+    g["cohort_label"] = g["cohort_month"].map(label)
+    order = list(dict.fromkeys(g.sort_values("cohort_month", ascending=False)["cohort_label"]))
+    top = g["value"].max() or 1
+    x = alt.X("months_since_first_order:O", title="Months since first order", axis=alt.Axis(labelAngle=0, domain=False, ticks=False))
+    y = alt.Y("cohort_label:N", sort=order, title=None, axis=alt.Axis(domain=False, ticks=False))
+    tip = [alt.Tooltip("cohort_label:N", title="Cohort"), alt.Tooltip("months_since_first_order:O", title="Month"),
+           alt.Tooltip("value:Q", title="Rate", format=".1%"), alt.Tooltip("cohort_customers:Q", title="Customers", format=",.0f")]
+    rect = alt.Chart(g).mark_rect(cornerRadius=3, stroke="#ffffff", strokeWidth=2).encode(
+        x=x, y=y, color=alt.Color("value:Q", scale=alt.Scale(range=BLUES[:6], domain=[0, top]), legend=None),
+        tooltip=tip)
+    text = alt.Chart(g).mark_text(fontSize=10.5, fontWeight=500).encode(
+        x=x, y=y, text=alt.Text("value:Q", format=fmt),
+        color=alt.condition(alt.datum.value > top * 0.6, alt.value("#ffffff"), alt.value(INK)))
+    return (rect + text).properties(height=max(220, 26 * len(order)))
+
+
+# ---------------------------------------------------------------------------------------------- header
 daily, ads, audit, lines, cohorts = load()
-m = insights.monthly(daily)
-camp = insights.campaigns_monthly(ads)
-months = sorted(m["month"].unique())
-
-# --------------------------------------------------------------------------- header + controls
-head, c1, c2 = st.columns([2.2, 1, 2.2], vertical_alignment="bottom")
-head.title("Commerce Overview")
-month = c1.selectbox("Month", months[::-1], index=0, format_func=month_label)
-channels = c2.multiselect("Channels", CHANNELS, default=CHANNELS)
 st.markdown(
-    "<div class='subtitle'>"
-    "AI-powered commerce analytics · "
-    "Explore performance, uncover trends and turn data into decisions"
-    "</div>",
-    unsafe_allow_html=True
-)
+    "<div class='hero'><div class='eyebrow'>Hearth &amp; Hollow</div><h1>Commerce Overview</h1>"
+    "<div class='sub'>AI-powered commerce analytics · Explore performance, uncover trends and turn data into decisions</div>"
+    "<div class='chips'><span class='chip'>USD</span><span class='chip'>America/Los_Angeles calendar</span>"
+    "<span class='chip'>Live from BigQuery marts</span><span class='chip'>✓ Matched to ground truth</span></div></div>",
+    unsafe_allow_html=True)
 
-# --------------------------------------------------------------------------- headline numbers + 12-month trend
-k = insights.kpis(m, camp, month, channels)
-cur, prev = k["current"], k["previous"] or {}
-vs = month_label(k["previous_month"])
-window = months[max(0, months.index(month) - 11): months.index(month) + 1]
-trend = pd.DataFrame([{"month": mo, "label": month_label(mo), "selected": mo == month,
-                       **insights.kpis(m, camp, mo, channels)["current"]} for mo in window])
-for f in ("net_revenue", "cm3", "cm3_margin", "mer", "roas", "orders", "aov", "new_customers", "returning_share", "ncac"):
-    if f not in trend:
-        continue
+with st.container(border=True):
+    c0, c1, c2 = st.columns([1, 1.3, 3], vertical_alignment="bottom")
+    with c0:
+        try:
+            grain_label = st.segmented_control("View by", ["Month", "Week"], default="Month") or "Month"
+        except AttributeError:      # older Streamlit
+            grain_label = st.radio("View by", ["Month", "Week"], horizontal=True)
+    grain = grain_label.lower()
+    m = insights.monthly(daily, grain)
+    # only complete weeks (the first and the last week of the data can be partial)
+    if grain == "week":
+        days = daily.assign(key=insights.period_key(daily["date"], "week").values).groupby("key")["date"].nunique()
+        m = m[m["month"].isin(days[days == 7].index)]
+    periods = sorted(m["month"].unique())
+    period = c1.selectbox("Week" if grain == "week" else "Month", periods[::-1], index=0,
+                          format_func=lambda k: label(k, long=True))
+    channels = c2.multiselect("Channels", CHANNELS, default=CHANNELS)
+    channels = channels or CHANNELS
+
+camp = insights.campaigns_monthly(ads, grain)
+m_month = insights.monthly(daily)                       # the problem rules and cohorts run on calendar months
+camp_month = insights.campaigns_monthly(ads)
+rule_month = (insights.period_start(period) + pd.Timedelta(days=3)).strftime("%Y-%m") if grain == "week" else period
+
+# ---------------------------------------------------------------------------------------------- headline numbers
+k = insights.kpis(m, camp, period, channels)
+cur, prev, ya = k["current"], k["previous"] or {}, k["year_ago"] or {}
+vs_prev, vs_ya = label(k["previous_month"]), label(k["year_ago_month"])
+n_spark = 13 if grain == "week" else 12
+window = periods[max(0, periods.index(period) - n_spark + 1): periods.index(period) + 1]
+trend = pd.DataFrame([{"key": p, "label": label(p, long=True), "selected": p == period,
+                       **insights.kpis(m, camp, p, channels)["current"]} for p in window])
+for f in trend.columns.drop(["key", "label", "selected"]):
     trend[f] = pd.to_numeric(trend[f], errors="coerce")
-
-ya = k["year_ago"] or {}
-ya_label = month_label(k["year_ago_month"])
-
-
 LOWER_IS_BETTER = {"ncac"}
 
 
 def tiles(specs):
-    """Stat tiles: value, delta vs the previous month, year over year, and a 12-month sparkline."""
-    for col, (label, field, value, pct, help_text, fmt) in zip(st.columns(len(specs)), specs):
+    """Stat tiles: value, change vs the previous period and vs a year ago, and a recent-trend sparkline."""
+    for col, (name, field, value, pct, help_text, fmt) in zip(st.columns(len(specs)), specs):
         inverse = field in LOWER_IS_BETTER
         with col.container(border=True):
-            st.metric(label, value, delta(cur.get(field), prev.get(field), pct=pct, vs=vs), help=help_text,
-                      delta_color="inverse" if inverse else "normal")
-            st.markdown(yoy_text(cur.get(field), ya.get(field), pct=pct, label=ya_label, inverse=inverse) if ya_label
-                        else "Year over year: no data a year ago")
+            st.markdown(
+                f"<div class='kpi-label'>{name}<span class='info' title='{html.escape(help_text, quote=True)}'>ⓘ</span></div>"
+                f"<div class='kpi-value'>{value}</div>"
+                + pill(cur.get(field), prev.get(field), pct, vs_prev, inverse)
+                + pill(cur.get(field), ya.get(field), pct, vs_ya or "a year ago", inverse),
+                unsafe_allow_html=True)
             if field in trend and trend[field].notna().sum() > 1:
-                st.altair_chart(sparkline(trend, field, fmt), use_container_width=True)
+                show_chart(sparkline(trend, field, fmt))
 
 
-# label, field, value, delta as % (else pp), help, sparkline tooltip format
+section("Performance", f"Headline numbers · {label(period, long=True)}",
+        "Each number against the previous period and the same period last year. The line shows the last "
+        f"{n_spark} {grain}s.")
 tiles([
     ("Net revenue", "net_revenue", usd(cur["net_revenue"]), True,
      "Gross revenue minus discounts and refunds (refunds attributed to the order date).", "$,.0f"),
@@ -230,36 +329,36 @@ tiles([
      "Contribution margin 3: net revenue minus COGS, shipping, payment and marketplace fees and ad spend.", "$,.0f"),
     ("Profit margin after ads", "cm3_margin", f"{cur['cm3_margin']:.1%}" if cur["cm3_margin"] else "–", False,
      "CM3 as a share of net revenue.", ".1%"),
-    ("Marketing efficiency (MER)", "mer", f"${cur['mer']:.2f}" if cur["mer"] else "–", True,
-     "Marketing efficiency ratio: net revenue of the selected channels per dollar of total ad spend. "
-     "Does not depend on attribution.", "$.2f"),
-    ("Attributed ROAS", "roas", f"${cur['roas']:.2f}" if cur["roas"] else "–", True,
-     f"Revenue of UTM-matched orders per ad dollar. The platforms report ${cur['platform_roas']:.2f}."
-     if cur["platform_roas"] else "Revenue of UTM-matched orders per ad dollar.", "$.2f"),
+    ("Marketing efficiency (MER)", "mer", ratio(cur["mer"]), True,
+     "All net revenue of the selected channels / all ad spend. Unlike ROAS it does not rely on deciding which "
+     "ad caused which sale.", ".2f"),
+    ("Attributed ROAS", "roas", ratio(cur["roas"]), True,
+     f"Revenue of UTM-matched orders / ad spend. The platforms report {ratio(cur['platform_roas'])}."
+     if cur["platform_roas"] else "Revenue of UTM-matched orders / ad spend.", ".2f"),
 ])
 
 if "orders" in cur:
-    st.markdown("<div class='section'>Customers · webshop</div><div class='section-note'>Understand what "
-                "drives revenue growth: customer acquisition, repeat purchases and average order value.</div>", unsafe_allow_html=True)
+    section("Customers · webshop", "Where the revenue comes from",
+            "Revenue = orders × average order value; orders = new + returning customers. Shows whether a change "
+            "comes from acquisition, retention or basket size.")
     tiles([
         ("Orders", "orders", f"{cur['orders']:,.0f}", True, "Webshop orders.", ",.0f"),
-        ("Average order value", "aov", f"${cur['aov']:.2f}" if cur["aov"] else "–", True,
-         "Webshop net revenue per order.", "$.2f"),
+        ("Average order value", "aov", usd(cur["aov"], cents=True), True, "Webshop net revenue per order.", "$.2f"),
         ("New customers", "new_customers", f"{cur['new_customers']:,.0f}", True,
          "Customers placing their first order (since Jan 2025; early months overstate new customers).", ",.0f"),
         ("Repeat order share", "returning_share", f"{cur['returning_share']:.1%}" if cur["returning_share"] else "–",
-         False, "Share of webshop orders from customers who bought before. The retention signal.", ".1%"),
-        ("New-customer cost (nCAC)", "ncac", f"${cur['ncac']:.2f}" if cur["ncac"] else "–", True,
+         False, "Share of webshop orders from customers who bought before. It grows as the customer base grows; "
+         "see Retention for how well each new cohort comes back.", ".1%"),
+        ("New-customer cost (nCAC)", "ncac", usd(cur["ncac"], cents=True), True,
          "Total ad spend / new customers (blended). Lower is better.", "$.2f"),
     ])
 
-# --------------------------------------------------------------------------- what needs attention
-probs = insights.problems(m, camp, None, month, lines)
+# ---------------------------------------------------------------------------------------------- what needs attention
+probs = insights.problems(m_month, camp_month, None, rule_month, lines)
 if channels != CHANNELS:
     probs = probs[(probs["area"] != "margin") | probs["subject"].isin(channels)]
-probs = insights.with_history(probs, m, camp, month, lines)
+probs = insights.with_history(probs, m_month, camp_month, rule_month, lines)
 
-# What the USD figure means depends on the rule that raised the problem.
 IMPACT_LABELS = {
     "campaign_break_even": "lost after margin this month",
     "campaign_vs_account": "below the account average this month",
@@ -268,143 +367,160 @@ IMPACT_LABELS = {
     "margin_6m": "margin lost vs the 6-month average",
     "margin_yoy": "margin lost vs the same month last year",
 }
-STATUS = {"new": ("#257de0", "New"), "worse": ("#dc3c3d", "Worse")}
 
 
-def problem_card(r):
-    """Full card: what happened, why, the action, and the impact."""
-    with st.container(border=True):
-        bg, fg, label = SEVERITY.get(r.severity, SEVERITY["medium"])
-        sc, st_label = STATUS.get(r.status, ("#666666", "Ongoing"))
-        since = "" if r.status == "new" else f"<span class='card-meta'>· since {month_label(r.since)} ({r.months} months)</span>"
-        left_col, right_col = st.columns([5, 1])
-        left_col.markdown(
-            f"<span class='badge' style='background:{bg};color:{fg}'>● {label}</span>"
-            f"<span class='badge' style='background:transparent;color:{sc};border:1px solid {sc}'>{st_label}</span>"
-            f"<span class='card-title'>{r.subject}</span><span class='card-meta'>· {r.area}</span>{since}",
-            unsafe_allow_html=True)
-        left_col.markdown(f"{r.finding}  \n<span class='kv'>Why</span>&nbsp; {r.root_cause}  \n"
-                          f"<span class='kv'>Action</span>&nbsp; **{r.action}** · owner: {r.owner}",
-                          unsafe_allow_html=True)
-        if r.impact_usd:
-            total = (f"<small>{usd(r.cumulative_impact)} since {month_label(r.since)}</small>"
-                     if r.months > 1 else "")
-            right_col.markdown(f"<div class='impact'>{usd(r.impact_usd)}"
-                               f"<small>{IMPACT_LABELS.get(r.rule, 'this month')}</small>{total}</div>",
-                               unsafe_allow_html=True)
+def card_html(r) -> str:
+    sev_color, sev_label = SEVERITY.get(r.severity, SEVERITY["medium"])
+    st_color, st_label = STATUS.get(r.status, STATUS["ongoing"])
+    since = "" if r.status == "new" else f"<span class='meta'>· since {label(r.since)} ({int(r.months)} months)</span>"
+    impact = ""
+    if r.impact_usd:
+        total = f"<small>{usd(r.cumulative_impact)} since {label(r.since)}</small>" if r.months > 1 else ""
+        impact = (f"<div class='impact'><div class='amount'>{usd(r.impact_usd)}</div>"
+                  f"<small>{IMPACT_LABELS.get(r.rule, 'this month')}</small>{total}</div>")
+    return (f"<div class='card' style='--accent:{sev_color}'><div class='body'><div class='head'>"
+            f"<span class='badge' style='background:{sev_color};color:#fff'>{sev_label}</span>"
+            f"<span class='badge' style='color:{st_color};border:1px solid {st_color}'>{st_label}</span>"
+            f"<span class='subject'>{html.escape(str(r.subject))}</span><span class='meta'>· {r.area}</span>{since}</div>"
+            f"<div class='text'>{html.escape(r.finding)}<br><span class='kv'>Why</span>{html.escape(r.root_cause)}<br>"
+            f"<span class='kv'>Action</span><b>{html.escape(r.action)}</b> · owner: {r.owner}</div></div>{impact}</div>")
 
 
 fresh = probs[probs["status"].isin(["new", "worse"])]
 ongoing = probs[probs["status"] == "ongoing"]
-st.markdown(f"<div class='section'>Needs attention in {month_label(month)}</div>"
-            "<div class='section-note'>New or worse than last month: what happened, why, and the one action "
-            "from the catalog. Highest severity first.</div>", unsafe_allow_html=True)
+week_note = (f" Problem checks run on calendar months, so this shows {label(rule_month)}, the month of the "
+             "selected week." if grain == "week" else "")
+section("Needs attention", f"New or worse in {label(rule_month)}",
+        "What happened, why, and the one action from the catalog. Highest severity first." + week_note)
 if probs.empty:
     st.success("No problems above the thresholds this month.")
 elif fresh.empty:
-    st.info(f"Nothing new or worse in {month_label(month)}. The ongoing problems below are still open.")
-for r in fresh.itertuples():
-    problem_card(r)
-
-if not ongoing.empty:
-    st.markdown("<div class='section' style='font-size:1rem'>Ongoing</div><div class='section-note'>Open for "
-                "more than one month and not worse than last month. Expand for the full card.</div>",
+    st.markdown(f"<div class='callout'>Nothing new or worse in {label(rule_month)}. "
+                f"{len(ongoing)} ongoing problem{'s' if len(ongoing) != 1 else ''} below are still open.</div>",
                 unsafe_allow_html=True)
+for r in fresh.itertuples():
+    st.markdown(card_html(r), unsafe_allow_html=True)
+if not ongoing.empty:
+    st.markdown("<div class='chart-title' style='margin-top:14px'>Ongoing</div><div class='chart-note'>Open for more "
+                "than one month and not worse than last month. Expand for the full card.</div>", unsafe_allow_html=True)
     for r in ongoing.itertuples():
-        _, _, label = SEVERITY.get(r.severity, SEVERITY["medium"])
+        _, sev_label = SEVERITY.get(r.severity, SEVERITY["medium"])
         cost = f" · {usd(r.cumulative_impact)} so far" if r.impact_usd else ""
-        with st.expander(f"{label} · {r.subject} · since {month_label(r.since)} ({r.months} months){cost}"):
-            problem_card(r)
-
+        with st.expander(f"{sev_label} · {r.subject} · since {label(r.since)} ({int(r.months)} months){cost}"):
+            st.markdown(card_html(r), unsafe_allow_html=True)
 with st.expander("How problems are detected"):
     st.caption(
-        f"Campaigns with ≥ ${insights.CAMPAIGN_MIN_SPEND:,} spend whose ROAS is below break-even "
+        f"Campaigns with ≥ ${insights.CAMPAIGN_MIN_SPEND:,} monthly spend whose ROAS is below break-even "
         "(1 / webshop CM2 margin), i.e. they lose money after margin; platforms claiming more than "
         f"{insights.OVER_CLAIM_LIMIT:.0%} of warehouse revenue; channels whose CM2 margin is more than "
         f"{insights.MARGIN_DROP_PP} pp below their previous {insights.TREND_MONTHS}-month average, or more than "
-        f"{insights.YOY_DROP_PP} pp below the same month last year (slow erosion) "
-        "(a product-cost driven drop is split into product mix and unit margin). "
-        "Every action comes from a fixed catalog (app/actions.yml).")
+        f"{insights.YOY_DROP_PP} pp below the same month last year (slow erosion); a product-cost driven drop is "
+        "split into product mix and unit margin. New = first month; Worse = higher severity than last month; "
+        "Ongoing = also open last month. Every action comes from a fixed catalog (app/actions.yml).")
 
-# --------------------------------------------------------------------------- trends
-st.markdown("<div class='section'>Trends</div><div class='section-note'>Year over year: each line is one "
-            f"year, so a month sits above the same month last year; the dot is {month_label(month)}. "
-            "Hover for values.</div>", unsafe_allow_html=True)
+# ---------------------------------------------------------------------------------------------- trends
+unit = "week" if grain == "week" else "month"
+section("Trends", "How the business moves over time",
+        f"Year over year: one line per year, so each {unit} sits above the same {unit} last year. "
+        f"The dot is {label(period)}. Hover for values.")
 mm = m[m["channel"].isin(channels)].groupby("month", as_index=False)[["net_revenue", "cm3"]].sum()
 r1, r2 = st.columns(2)
 with r1.container(border=True):
-    st.markdown("**Net revenue by month, year over year**")
-    st.altair_chart(yoy_chart(mm, "net_revenue", "Net revenue", "$,.0f", month), use_container_width=True)
+    st.markdown(f"<div class='chart-title'>Net revenue by {unit}</div>", unsafe_allow_html=True)
+    show_chart(yoy_chart(mm, "net_revenue", "Net revenue", "$,.0f", period, grain))
 with r2.container(border=True):
-    st.markdown("**Profit after ads (CM3) by month, year over year**")
-    st.altair_chart(yoy_chart(mm, "cm3", "Profit after ads", "$,.0f", month), use_container_width=True)
+    st.markdown(f"<div class='chart-title'>Profit after ads (CM3) by {unit}</div>", unsafe_allow_html=True)
+    show_chart(yoy_chart(mm, "cm3", "Profit after ads", "$,.0f", period, grain))
 
 r3, r4 = st.columns(2)
 web = m[m["channel"] == "webshop"]
 if "webshop" in channels and "new_customer_revenue" in web:
     nv = web[["month", "new_customer_revenue", "returning_revenue"]].copy()
-    nv["date"] = pd.to_datetime(nv["month"] + "-01")
-    nv = nv.melt(id_vars=["date"], value_vars=["new_customer_revenue", "returning_revenue"],
-                 var_name="type", value_name="usd")
+    nv["date"] = nv["month"].map(insights.period_start)
+    nv = nv.melt(id_vars=["date"], value_vars=["new_customer_revenue", "returning_revenue"], var_name="type",
+                 value_name="usd")
     nv["type"] = nv["type"].map({"new_customer_revenue": "New customers", "returning_revenue": "Returning customers"})
     with r3.container(border=True):
-        st.markdown("**Webshop revenue: new vs returning customers**")
-        st.altair_chart(line_chart(nv, "usd", "type", "USD", "$,.0f", ["New customers", "Returning customers"],
-                                   SERIES[:2], month), use_container_width=True)
+        st.markdown("<div class='chart-title'>Webshop revenue: new vs returning customers</div>", unsafe_allow_html=True)
+        show_chart(line_chart(nv, "usd", "type", "USD", "$,.0f", ["New customers", "Returning customers"],
+                                   SERIES[:2], insights.period_start(period)))
+ya_key = insights.year_ago(period)
 cm = m[m["channel"].isin(channels)].copy()
-cm["date"] = pd.to_datetime(cm["month"] + "-01")
 cm["margin"] = (cm["cm2"] / cm["net_revenue"]).replace([float("inf"), float("-inf")], float("nan"))
 with r4.container(border=True):
-    st.markdown("**Margin before ads (CM2 %), by channel**")
-    st.altair_chart(line_chart(cm, "margin", "channel", "CM2 margin", ".0%",
-                               [c for c in CHANNELS if c in channels],
-                               [CHANNEL_COLORS[c] for c in CHANNELS if c in channels], month),
-                    use_container_width=True)
+    st.markdown(f"<div class='chart-title'>Profit margin before ads (CM2 %) by channel</div><div class='chart-note'>"
+                f"CM2 / net revenue: what is left after product cost, shipping and payment or marketplace fees, "
+                f"before ad spend. Bar = {label(period)}, black tick = {label(ya_key)}.</div>", unsafe_allow_html=True)
+    show_chart(channel_margin_chart(cm[cm["month"] == period], cm[cm["month"] == ya_key],
+                                         label(period), label(ya_key)))
 
-# --------------------------------------------------------------------------- customer value by cohort
+# ---------------------------------------------------------------------------------------------- retention
 if "webshop" in channels and not cohorts.empty:
-    st.markdown("<div class='section'>Customer value by cohort · webshop</div><div class='section-note'>"
-                "Customers grouped by the month of their first order. CM2 per customer, cumulative, after 0, 1, 3, "
-                "6 and 12 months, against what it cost to acquire them (nCAC). Payback = the month the margin "
-                "covers the nCAC (M0 = on the first order). Empty = not reached yet.</div>", unsafe_allow_html=True)
-    cv = insights.cohort_value(cohorts)
-    cv = cv[cv["cohort"] <= month].tail(12).iloc[::-1]
-    cv["cohort"] = cv["cohort"].map(month_label)
-    cv["payback"] = cv["payback_month"].map(lambda x: "–" if pd.isna(x) else f"M{int(x)}")
-    cv["ltv_cac"] = cv.apply(lambda r: f"{r.ltv_cac:.1f}x (M{int(r.ltv_cac_horizon)})" if pd.notna(r.ltv_cac) else "–",
-                             axis=1)
-    show = cv[["cohort", "customers", "ncac", "m0", "m1", "m3", "m6", "m12", "ltv_cac", "payback"]].rename(columns={
-        "cohort": "Cohort", "customers": "Customers", "ncac": "nCAC", "m0": "M0", "m1": "M1", "m3": "M3",
-        "m6": "M6", "m12": "M12", "ltv_cac": "Margin : nCAC", "payback": "Payback"})
-    money = lambda x: "" if pd.isna(x) else f"${x:,.2f}"  # noqa: E731
-    st.dataframe(show.style.format({"Customers": "{:,.0f}", "nCAC": money, "M0": money, "M1": money, "M3": money,
-                                    "M6": money, "M12": money}),
-                 hide_index=True, use_container_width=True)
+    cmonth = rule_month
+    section("Retention · webshop", "Do new customers come back?",
+            "Customers grouped by the month of their first order (cohort). Each cell: share of the cohort that has "
+            "placed a second order by that month. Read across a row for one cohort, down a column to compare cohorts.")
+    r = cohorts.set_index(["cohort_month", "months_since_first_order"])["repeat_rate"]
+    c_now, c_ya = insights.month_shift(cmonth, -3), insights.month_shift(cmonth, -15)
+    now_v, ya_v = r.get((c_now, 3.0)), r.get((c_ya, 3.0))
+    if now_v is not None and pd.notna(now_v):
+        tail = (f", vs {ya_v:.1%} for the {label(c_ya)} cohort a year earlier." if ya_v is not None and pd.notna(ya_v)
+                else ".")
+        st.markdown(f"<div class='callout'>Of the customers who first ordered in <b>{label(c_now)}</b>, "
+                    f"<b>{now_v:.1%}</b> came back for a second order within 3 months{tail}</div>",
+                    unsafe_allow_html=True)
+    grid = insights.retention(cohorts[cohorts["cohort_month"] <= cmonth])
+    recent = sorted(grid["cohort_month"].unique())[-12:]
+    with st.container(border=True):
+        st.markdown("<div class='chart-title'>Repeat rate by cohort (cumulative)</div>", unsafe_allow_html=True)
+        show_chart(retention_heatmap(grid[grid["cohort_month"].isin(recent)]))
 
-# --------------------------------------------------------------------------- detail
-st.markdown(f"<div class='section'>Margin waterfall by channel · {month_label(month)}</div>"
-            "<div class='section-note'>From net revenue to profit after ads.</div>", unsafe_allow_html=True)
-x = m[(m["month"] == month) & (m["channel"].isin(channels))].set_index("channel")
-wf = pd.DataFrame({
-    "Net revenue": x["net_revenue"], "COGS": -x["cogs"], "CM1": x["cm1"],
-    "Shipping, fees": x["cm2"] - x["cm1"], "CM2": x["cm2"], "Ad spend": -x["ad_spend"], "CM3": x["cm3"],
-    "CM3 %": x["cm3"] / x["net_revenue"]})
+    with st.expander("Customer value by cohort: margin per customer vs acquisition cost (nCAC)"):
+        cv = insights.cohort_value(cohorts)
+        cv = cv[cv["cohort"] <= cmonth].tail(12).iloc[::-1]
+        cv["cohort"] = cv["cohort"].map(label)
+        cv["payback"] = cv["payback_month"].map(lambda x: "–" if pd.isna(x) else f"M{int(x)}")
+        cv["ltv_cac"] = cv.apply(lambda q: f"{q.ltv_cac:.1f}x (M{int(q.ltv_cac_horizon)})" if pd.notna(q.ltv_cac)
+                                 else "–", axis=1)
+        show = cv[["cohort", "customers", "ncac", "m0", "m1", "m3", "m6", "m12", "ltv_cac", "payback"]].rename(columns={
+            "cohort": "Cohort", "customers": "Customers", "ncac": "nCAC", "m0": "M0", "m1": "M1", "m3": "M3",
+            "m6": "M6", "m12": "M12", "ltv_cac": "Margin : nCAC", "payback": "Payback"})
+        money = lambda x: "" if pd.isna(x) else f"${x:,.2f}"  # noqa: E731
+        st.dataframe(show.style.format({"Customers": "{:,.0f}", "nCAC": money, "M0": money, "M1": money,
+                                        "M3": money, "M6": money, "M12": money}),
+                     hide_index=True, use_container_width=True)
+        st.caption("Cumulative CM2 per customer after 0, 1, 3, 6 and 12 months vs what it cost to acquire them. "
+                   "Payback = the month the margin covers the nCAC (M0 = on the first order). Empty = not reached yet.")
+
+
+# ---------------------------------------------------------------------------------------------- detail tables
+def bold_total(row):
+    return ["font-weight: 700; background-color: #f5f7fb" if row.name == "Total" or
+            row.get("Campaign") == "Total" else "" for _ in row]
+
+
+section("Detail", f"Margin waterfall by channel · {label(period, long=True)}",
+        "From net revenue to profit after ads. The total row adds the channels; its CM3 % comes from the totals.")
+wf = insights.waterfall(m, period, channels)
 wf.index.name = "Channel"
-st.dataframe(wf.style.format({c: usd for c in wf.columns if c != "CM3 %"} | {"CM3 %": "{:.1%}"}),
+st.dataframe(wf.style.format({c: usd for c in wf.columns if c != "CM3 %"} | {"CM3 %": "{:.1%}"}).apply(bold_total, axis=1),
              use_container_width=True)
 
-st.markdown(f"<div class='section'>Campaigns · {month_label(month)}</div><div class='section-note'>"
-            "What the platform says vs what the orders show. CVR = orders per click; CPA and actual ROAS "
-            "from UTM-matched orders.</div>", unsafe_allow_html=True)
-c = camp[camp["month"] == month].sort_values("spend", ascending=False)
-st.dataframe(
-    c[["platform", "campaign_name", "spend", "ctr", "cvr", "cpa", "platform_roas", "roas", "over_claim"]]
-    .rename(columns={"platform": "Platform", "campaign_name": "Campaign", "spend": "Spend",
-                     "ctr": "CTR", "cvr": "CVR (orders / click)", "cpa": "CPA (actual)",
-                     "platform_roas": "ROAS (platform)", "roas": "ROAS (actual)", "over_claim": "Over-claim"})
-    .style.format({"Spend": "${:,.0f}", "CTR": "{:.2%}", "CVR (orders / click)": "{:.1%}", "CPA (actual)": "${:,.2f}",
-                   "ROAS (platform)": "{:.2f}", "ROAS (actual)": "{:.2f}", "Over-claim": "{:.2f}x"}),
-    hide_index=True, use_container_width=True)
+section("Detail", f"Campaigns · {label(period, long=True)}",
+        "What the platform says vs what the orders show. CVR = orders per click; CPA and attributed ROAS from "
+        "UTM-matched orders. The total row is calculated from the summed spend, clicks and orders.")
+ct = insights.campaign_table(camp, period)
+if ct.empty:
+    st.caption("No campaign spend in this period.")
+else:
+    view = ct[["platform", "campaign_name", "spend", "ctr", "cvr", "cpa", "platform_roas", "roas", "over_claim"]].rename(
+        columns={"platform": "Platform", "campaign_name": "Campaign", "spend": "Spend", "ctr": "CTR",
+                 "cvr": "CVR", "cpa": "CPA", "platform_roas": "ROAS (platform)", "roas": "ROAS (attributed)",
+                 "over_claim": "Over-claim"})
+    st.dataframe(view.style.format({"Spend": "${:,.0f}", "CTR": "{:.2%}", "CVR": "{:.1%}", "CPA": "${:,.2f}",
+                                    "ROAS (platform)": "{:.2f}x", "ROAS (attributed)": "{:.2f}x",
+                                    "Over-claim": "{:.2f}x"}).apply(bold_total, axis=1),
+                 hide_index=True, use_container_width=True)
 
 with st.expander("Data Trust Audit: known problems in the source data"):
     a = audit[["check_id", "check_name", "impact_type", "affected_records", "impact_usd", "severity",

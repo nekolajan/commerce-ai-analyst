@@ -36,10 +36,53 @@ SUM_COLS = ["orders", "gross_revenue", "discounts", "refunds", "net_revenue", "c
             "new_customers", "returning_orders", "new_customer_revenue", "returning_revenue"]
 
 
-def monthly(channel_daily: pd.DataFrame) -> pd.DataFrame:
-    """Channel margin per month from marts.fct_channel_margin_daily."""
+def period_key(dates, grain: str = "month") -> pd.Series:
+    """'2026-09' for a month, '2026-W37' for an ISO week (Monday to Sunday, ISO week-numbering year)."""
+    d = pd.to_datetime(pd.Series(dates))
+    if grain == "week":
+        iso = d.dt.isocalendar()
+        return iso["year"].astype(str) + "-W" + iso["week"].astype(int).map("{:02d}".format)
+    return d.dt.strftime("%Y-%m")
+
+
+def period_start(key: str) -> pd.Timestamp:
+    if "-W" in key:
+        y, w = key.split("-W")
+        return pd.Timestamp.fromisocalendar(int(y), int(w), 1)
+    return pd.Timestamp(key + "-01")
+
+
+def period_label(key: str | None, long: bool = False) -> str:
+    """'Sep 2026'; 'W37 2026', or with long=True 'W37 2026 · Sep 7–13'."""
+    if not key:
+        return ""
+    if "-W" in key:
+        y, w = key.split("-W")
+        if not long:
+            return f"W{w} {y}"
+        a = period_start(key)
+        b = a + pd.Timedelta(days=6)
+        span = f"{a:%b} {a.day}–{b.day}" if a.month == b.month else f"{a:%b} {a.day} – {b:%b} {b.day}"
+        return f"W{w} {y} · {span}"
+    return pd.Timestamp(key + "-01").strftime("%b %Y")
+
+
+def year_ago(key: str) -> str:
+    """Same period last year: the same month, or the same ISO week number."""
+    if "-W" in key:
+        y, w = key.split("-W")
+        return f"{int(y) - 1}-W{w}"
+    return month_shift(key, -12)
+
+
+def monthly(channel_daily: pd.DataFrame, grain: str = "month") -> pd.DataFrame:
+    """Channel margin per period from marts.fct_channel_margin_daily.
+
+    The period key sits in the column "month" for every grain ('2026-09' or '2026-W37'), so the KPI and
+    trend code works the same for months and weeks. The problem rules run on calendar months only.
+    """
     d = channel_daily.copy()
-    d["month"] = pd.to_datetime(d["date"]).dt.strftime("%Y-%m")
+    d["month"] = period_key(d["date"], grain).values
     m = d.groupby(["month", "channel"], as_index=False)[[c for c in SUM_COLS if c in d]].sum()
     return m
 
@@ -49,10 +92,10 @@ def month_shift(month: str, months: int) -> str:
     return (pd.Period(month, "M") + months).strftime("%Y-%m")
 
 
-def campaigns_monthly(ads_daily: pd.DataFrame) -> pd.DataFrame:
-    """Spend, funnel, platform-reported and warehouse revenue per campaign and month."""
+def campaigns_monthly(ads_daily: pd.DataFrame, grain: str = "month") -> pd.DataFrame:
+    """Spend, funnel, platform-reported and warehouse revenue per campaign and period (month or week)."""
     a = ads_daily.copy()
-    a["month"] = pd.to_datetime(a["date"]).dt.strftime("%Y-%m")
+    a["month"] = period_key(a["date"], grain).values
     funnel = [col for col in ("impressions", "clicks", "warehouse_orders", "platform_conversions") if col in a]
     c = a.groupby(["month", "platform", "campaign_name"], as_index=False)[
         ["spend", "platform_revenue", "warehouse_revenue"] + funnel].sum()
@@ -74,8 +117,8 @@ def kpis(m: pd.DataFrame, camp: pd.DataFrame, month: str, channels: list[str] | 
     """
     months = sorted(m["month"].unique())
     prev = months[months.index(month) - 1] if months.index(month) > 0 else None
-    year_ago = month_shift(month, -12)
-    year_ago = year_ago if year_ago in months else None
+    ya = year_ago(month)
+    ya = ya if ya in months else None
     has_webshop = not channels or "webshop" in channels
 
     def calc(mo):
@@ -99,7 +142,57 @@ def kpis(m: pd.DataFrame, camp: pd.DataFrame, month: str, channels: list[str] | 
                     "ncac": w["ad_spend"].sum() / new if new else None}
         return out
     return {"current": calc(month), "previous": calc(prev), "previous_month": prev,
-            "year_ago": calc(year_ago), "year_ago_month": year_ago}
+            "year_ago": calc(ya), "year_ago_month": ya}
+
+
+def waterfall(m: pd.DataFrame, month: str, channels: list[str]) -> pd.DataFrame:
+    """Margin waterfall per channel for one period, plus a Total row (ratios from the totals, not averaged)."""
+    x = m[(m["month"] == month) & (m["channel"].isin(channels))].set_index("channel")
+    cols = ["net_revenue", "cogs", "cm1", "cm2", "ad_spend", "cm3"]
+    x = x[cols]
+    if len(x) > 1:
+        x.loc["Total"] = x.sum()
+    return pd.DataFrame({
+        "Net revenue": x["net_revenue"], "COGS": -x["cogs"], "CM1": x["cm1"],
+        "Shipping, fees": x["cm2"] - x["cm1"], "CM2": x["cm2"], "Ad spend": -x["ad_spend"], "CM3": x["cm3"],
+        "CM3 %": x["cm3"] / x["net_revenue"]})
+
+
+def campaign_table(camp: pd.DataFrame, month: str) -> pd.DataFrame:
+    """Campaigns of one period with a Total row; CTR, CVR, CPA and ROAS of the total from summed inputs."""
+    c = camp[camp["month"] == month].sort_values("spend", ascending=False).copy()
+    if c.empty:
+        return c
+    sums = ["spend", "impressions", "clicks", "warehouse_orders", "platform_conversions", "platform_revenue",
+            "warehouse_revenue"]
+    total = {k: c[k].sum() for k in sums if k in c}
+    total |= {"month": month, "platform": "", "campaign_name": "Total"}
+    c = pd.concat([c, pd.DataFrame([total])], ignore_index=True)
+    c["platform_roas"] = c["platform_revenue"] / c["spend"]
+    c["roas"] = c["warehouse_revenue"] / c["spend"]
+    c["over_claim"] = c["platform_revenue"] / c["warehouse_revenue"]
+    if {"impressions", "clicks", "warehouse_orders"} <= set(c.columns):
+        c["ctr"] = c["clicks"] / c["impressions"]
+        c["cvr"] = c["warehouse_orders"] / c["clicks"]
+        c["cpa"] = c["spend"] / c["warehouse_orders"]
+    return c
+
+
+def retention(cohorts: pd.DataFrame, measure: str = "repeat_rate", max_months: int = 12) -> pd.DataFrame:
+    """Cohort x months-since-first-order grid of a retention measure (long format, for a heatmap).
+    repeat_rate: share of the cohort with a second order by that month; active_rate: share ordering in it."""
+    r = cohorts[(cohorts["months_since_first_order"] >= 1) & (cohorts["months_since_first_order"] <= max_months)]
+    r = r[["cohort_month", "months_since_first_order", "cohort_customers", measure]].copy()
+    if measure == "repeat_rate":     # cumulative: carry it into months without a new second order
+        full = []
+        for cohort, g in r.groupby("cohort_month"):
+            reached = int(g["months_since_first_order"].max())
+            g = g.set_index("months_since_first_order").reindex(range(1, reached + 1))
+            g[measure] = g[measure].ffill()
+            g["cohort_month"], g["cohort_customers"] = cohort, g["cohort_customers"].ffill().bfill()
+            full.append(g.reset_index())
+        r = pd.concat(full, ignore_index=True) if full else r
+    return r.rename(columns={measure: "value"})
 
 
 def cohort_value(cohorts: pd.DataFrame, horizons=(0, 1, 3, 6, 12)) -> pd.DataFrame:

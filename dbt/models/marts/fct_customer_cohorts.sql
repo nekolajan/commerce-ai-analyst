@@ -2,10 +2,13 @@
 -- Shows what a cohort is worth over time (cumulative CM2 per customer) against what it cost to
 -- acquire (nCAC = all ad spend in the cohort month / new customers that month). Blended: the
 -- ad spend is not attributed to individual customers.
+-- Retention: active_customers / cohort_customers = share of the cohort that ordered in that month;
+-- repeat_rate = share of the cohort that has placed a second order by that month (cumulative).
 with orders as (
     select
         customer_id,
         cohort_month,
+        customer_order_number,
         date_trunc(order_date, month) as order_month,
         net_revenue,
         cm2
@@ -30,6 +33,7 @@ by_month as (
         cohort_month,
         date_diff(order_month, cohort_month, month) as months_since_first_order,
         count(distinct customer_id)                 as active_customers,
+        countif(customer_order_number = 2)          as second_orders,
         count(*)                                    as orders,
         sum(net_revenue)                            as net_revenue,
         sum(cm2)                                    as cm2
@@ -45,6 +49,10 @@ select
     b.orders,
     b.net_revenue,
     b.cm2,
+    b.second_orders,
+    safe_divide(b.active_customers, c.cohort_customers)                                 as active_rate,
+    safe_divide(sum(b.second_orders) over (partition by b.cohort_month order by b.months_since_first_order),
+                c.cohort_customers)                                                     as repeat_rate,
     sum(b.cm2) over (partition by b.cohort_month order by b.months_since_first_order)   as cumulative_cm2,
     safe_divide(sum(b.cm2) over (partition by b.cohort_month order by b.months_since_first_order),
                 c.cohort_customers)                                                     as cumulative_cm2_per_customer,

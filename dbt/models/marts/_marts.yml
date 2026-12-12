@@ -127,3 +127,7 @@ models:
         description: CM2 of all the cohort's orders so far, divided by the cohort's customers.
       - name: ncac
         description: New-customer acquisition cost, USD (ad spend in the cohort month / cohort customers).
+      - name: active_rate
+        description: Share of the cohort that ordered in this month (classic monthly retention).
+      - name: repeat_rate
+        description: Share of the cohort that has placed a second order by this month (cumulative).

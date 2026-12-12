@@ -173,3 +173,36 @@ def test_problem_history_new_ongoing_and_worse():
     r = last.iloc[0]
     assert r["status"] == "worse" and r["since"] == MONTHS[-2] and r["months"] == 2
     assert r["cumulative_impact"] == round(first.iloc[0]["impact_usd"] + r["impact_usd"], 2)
+
+
+def test_week_periods_and_year_ago():
+    k = insights.period_key(["2026-09-07", "2026-09-13", "2026-09-14"], "week").tolist()
+    assert k == ["2026-W37", "2026-W37", "2026-W38"]
+    assert insights.year_ago("2026-W37") == "2025-W37" and insights.year_ago("2026-09") == "2025-09"
+    assert insights.period_label("2026-W37", long=True) == "W37 2026 · Sep 7–13"
+    rows = [channel_month("2026-09", "webshop"), channel_month("2026-09", "wholesale")]
+    w = insights.monthly(pd.DataFrame(rows), "week")
+    assert set(w["month"]) == {"2026-W38"}                     # Tue 15 Sep 2026 is in ISO week 38
+
+
+def test_totals_use_summed_inputs():
+    rows = [channel_month("2026-09", "webshop", nr=100000, cogs=40000, ads=10000),
+            channel_month("2026-09", "wholesale", nr=50000, cogs=40000, ads=0)]
+    wf = insights.waterfall(insights.monthly(pd.DataFrame(rows)), "2026-09", ["webshop", "wholesale"])
+    t = wf.loc["Total"]
+    assert t["Net revenue"] == 150000 and abs(t["CM3 %"] - t["CM3"] / 150000) < 1e-12
+    camp = insights.campaigns_monthly(pd.DataFrame([
+        {"date": "2026-09-10", "platform": "meta", "campaign_name": "A", "spend": 100, "platform_revenue": 500,
+         "warehouse_revenue": 400, "impressions": 1000, "clicks": 50, "warehouse_orders": 5, "platform_conversions": 6},
+        {"date": "2026-09-10", "platform": "google", "campaign_name": "B", "spend": 300, "platform_revenue": 900,
+         "warehouse_revenue": 800, "impressions": 3000, "clicks": 150, "warehouse_orders": 15, "platform_conversions": 16}]))
+    total = insights.campaign_table(camp, "2026-09").iloc[-1]
+    assert total["campaign_name"] == "Total" and total["roas"] == 1200 / 400 and total["cpa"] == 400 / 20
+
+
+def test_retention_grid_carries_cumulative_repeat_rate():
+    cohorts = pd.DataFrame([
+        {"cohort_month": "2025-01", "months_since_first_order": k, "cohort_customers": 100, "repeat_rate": v}
+        for k, v in [(0, 0.01), (1, 0.05), (3, 0.09)]])
+    r = insights.retention(cohorts).set_index("months_since_first_order")["value"]
+    assert list(r.index) == [1, 2, 3] and r[2] == 0.05 and r[3] == 0.09
