@@ -225,3 +225,12 @@ year ago, which channel and customer group drove it, the biggest open issue), no
 - A question panel next to the report page, so readers can ask follow-ups through the same semantic layer.
 - The same pipeline on Snowflake and on a second business model (B2B SaaS) to show the method transfers.
 - A pilot on a real brand's data.
+
+## About
+
+Built by **Jan Nekola**, data and BI consultant (13+ years; Groupon, Amazon, Gen Digital, Medtronic).
+I help e-commerce brands make their data trustworthy and ready for AI: a Data Trust Audit of the numbers
+you report today, a semantic layer with approved metric definitions, and an AI analyst on top whose answers
+you can check.
+
+[LinkedIn](https://www.linkedin.com/in/jan-nekola-02b96468) · [GitHub](https://github.com/nekolajan)
