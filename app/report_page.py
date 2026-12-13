@@ -240,14 +240,19 @@ def channel_margin_chart(cur_df: pd.DataFrame, ya_df: pd.DataFrame, period_text:
     d = cur_df.assign(when=period_text)
     ticks = ya_df.assign(when=ya_text)
     y = alt.Y("channel:N", sort=CHANNELS, title=None, axis=alt.Axis(domain=False, ticks=False))
-    x = alt.X("margin:Q", title="CM2 % of net revenue", axis=alt.Axis(format=".0%", tickCount=5))
+    top = max(float(cur_df["margin"].max()), float(ya_df["margin"].max()) if len(ya_df) else 0)
+    x = alt.X("margin:Q", title="CM2 % of net revenue", axis=alt.Axis(format=".0%", tickCount=5),
+              scale=alt.Scale(domain=[0, top * 1.18]))   # room for the value labels
     tip = [alt.Tooltip("channel:N"), alt.Tooltip("when:N", title=""), alt.Tooltip("margin:Q", title="CM2 %", format=".1%"),
            alt.Tooltip("net_revenue:Q", title="Net revenue", format="$,.0f")]
     bars = alt.Chart(d).mark_bar(cornerRadiusEnd=4, height=18).encode(
         x=x, y=y, color=alt.Color("channel:N", scale=alt.Scale(domain=CHANNELS, range=SERIES), legend=None),
         tooltip=tip)
-    labels = alt.Chart(d).mark_text(align="left", dx=6, color=INK, fontSize=11, fontWeight=600).encode(
-        x=x, y=y, text=alt.Text("margin:Q", format=".1%"))
+    # label after the bar or the year-ago tick, whichever ends further right, so the tick never crosses it
+    ya_m = ya_df.set_index("channel")["margin"] if len(ya_df) else pd.Series(dtype=float)
+    d["label_x"] = d[["margin"]].assign(ya=d["channel"].map(ya_m)).max(axis=1)
+    labels = alt.Chart(d).mark_text(align="left", dx=8, color=INK, fontSize=11, fontWeight=600).encode(
+        x=alt.X("label_x:Q", scale=alt.Scale(domain=[0, top * 1.18])), y=y, text=alt.Text("margin:Q", format=".1%"))
     tick = alt.Chart(ticks).mark_tick(color=INK, thickness=2, size=24).encode(x=x, y=y, tooltip=tip)
     return (bars + tick + labels).properties(height=230)
 
@@ -283,10 +288,12 @@ def top_products_chart(p: pd.DataFrame):
     tip = [alt.Tooltip("name:N", title="Product"), alt.Tooltip("profit:Q", title="Profit", format="$,.0f"),
            alt.Tooltip("net_sales:Q", title="Net sales", format="$,.0f"), alt.Tooltip("margin_txt:N", title="Margin")]
     bars = alt.Chart(d).mark_bar(color=SERIES[0], cornerRadiusEnd=4, height=16).encode(
-        x=alt.X("profit:Q", title=None, axis=alt.Axis(format="$,.0f", tickCount=4, domain=False, ticks=False)),
+        x=alt.X("profit:Q", title=None, axis=alt.Axis(format="$,.0f", tickCount=4, domain=False, ticks=False),
+                scale=alt.Scale(domain=[0, float(d["profit"].max()) * 1.18])),   # room for the value labels
         y=y, tooltip=tip)
     text = alt.Chart(d).mark_text(align="left", dx=4, fontSize=10.5, color=INK_2).encode(
-        x="profit:Q", y=y, text=alt.Text("profit:Q", format="$,.0f"))
+        x=alt.X("profit:Q", scale=alt.Scale(domain=[0, float(d["profit"].max()) * 1.18])), y=y,
+        text=alt.Text("profit:Q", format="$,.0f"))
     return (bars + text).properties(height=300)
 
 
@@ -723,17 +730,22 @@ st.dataframe(wf.style.format({c: usd for c in wf.columns if c != "CM3 %"} | {"CM
              use_container_width=True)
 
 section("Campaign performance", f"Campaigns · {label(period, long=True)}",
-        "What the platform says vs what the orders show. CVR = orders per click; CPA and attributed ROAS from "
-        "UTM-matched orders. The total row is calculated from the summed spend, clicks and orders.")
+        "What the platform says vs what the orders show. Orders (platform) = conversions the ad platform claims; "
+        "Orders (attributed) = webshop orders matched by UTM. CVR = attributed orders per click; CPA and attributed "
+        "ROAS from the same orders. The total row is calculated from the summed spend, clicks and orders.")
 ct = insights.campaign_table(camp, period)
 if ct.empty:
     st.caption("No campaign spend in this period.")
 else:
-    view = ct[["platform", "campaign_name", "spend", "ctr", "cvr", "cpa", "platform_roas", "roas", "over_claim"]].rename(
+    cols = [c for c in ["platform", "campaign_name", "spend", "ctr", "platform_conversions", "warehouse_orders", "cvr",
+                        "cpa", "platform_roas", "roas", "over_claim"] if c in ct]
+    view = ct[cols].rename(
         columns={"platform": "Platform", "campaign_name": "Campaign", "spend": "Spend", "ctr": "CTR",
+                 "platform_conversions": "Orders (platform)", "warehouse_orders": "Orders (attributed)",
                  "cvr": "CVR", "cpa": "CPA", "platform_roas": "ROAS (platform)", "roas": "ROAS (attributed)",
                  "over_claim": "Over-claim"})
-    st.dataframe(view.style.format({"Spend": "${:,.0f}", "CTR": "{:.2%}", "CVR": "{:.1%}", "CPA": "${:,.2f}",
+    st.dataframe(view.style.format({"Spend": "${:,.0f}", "CTR": "{:.2%}", "Orders (platform)": "{:,.0f}",
+                                    "Orders (attributed)": "{:,.0f}", "CVR": "{:.1%}", "CPA": "${:,.2f}",
                                     "ROAS (platform)": "{:.2f}x", "ROAS (attributed)": "{:.2f}x",
                                     "Over-claim": "{:.2f}x"}).apply(bold_total, axis=1),
                  hide_index=True, use_container_width=True)

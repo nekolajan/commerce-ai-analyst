@@ -16,3 +16,6 @@ logs/
 dbt/profiles.yml
 # dbt anonymous user id (local)
 dbt/.user.yml
+# screen recordings: too large for git; upload the MP4 to GitHub instead
+docs/*.mov
+docs/*.mp4

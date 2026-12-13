@@ -89,7 +89,16 @@ Everything runs on BigQuery with dbt Core; the agent uses Claude through MCP; th
 | Report page | [`app/`](app) | month or week view: a three-sentence summary, headline numbers vs last year, customers and retention, products, wholesale accounts, and every problem with its root cause and one action from a fixed catalog |
 | Proof | [`scripts/check_against_truth.py`](scripts/check_against_truth.py), [`tests/`](tests) | warehouse, audit and rules checked against the ground truth |
 
-![Report page](docs/report_page.png)
+![Report page: summary and headline numbers](docs/report_overview_page.png)
+
+<details>
+<summary>More of the report page: problems and trends, retention and products, wholesale accounts</summary>
+
+![Needs attention and trends](docs/report_attention_trend_page.png)
+![Retention and products](docs/report_retention_product_page.png)
+![Wholesale accounts](docs/report_account_page.png)
+
+</details>
 
 ## The company and its data problems
 

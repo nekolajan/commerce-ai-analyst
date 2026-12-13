@@ -35,6 +35,33 @@ All timestamps ending in `Z` are UTC. Ad platform dates are in the account timez
 - **Attribution (true):** revenue of orders whose `utm_campaign` matches the campaign, on the same
   local date.
 
+## dbt layers
+
+| Layer | Schema | Materialized | What happens there |
+|---|---|---|---|
+| staging | `staging` | views | one model per raw table: rename, cast, deduplicate (E1), hash customer emails, UTC → America/Los_Angeles (E4) |
+| intermediate | `intermediate` | tables | one model per channel at order and order-line grain: USD conversion with the contract currency (E3), cost valid on the order date (E6), refunds back to the order date (E2) |
+| marts | `marts` | tables | the tables people, the report page and the AI analyst read (below) |
+| audit | `audit` | views | one model per data problem E1–E6, plus the Data Trust Audit report |
+| semantic | `marts` | MetricFlow | 53 approved metrics on top of the marts (`dbt/models/semantic/`) |
+
+## Marts
+
+Dates in America/Los_Angeles, amounts in USD. Descriptions of every table and column are also written to
+BigQuery (`persist_docs`).
+
+| Table | Grain | What it holds | Used for |
+|---|---|---|---|
+| `fct_order_margin` | order (all channels) | full margin waterfall from gross revenue to CM2; webshop orders also carry `customer_order_number`, `is_new_customer` and `cohort_month` | the single source of truth for revenue and margin |
+| `fct_order_line_margin` | order line (product) | units, net sales, refunds, COGS, product margin before and after refunds; sums to `fct_order_margin` per order | products: profit, low-margin bestsellers, refund rates, mix vs unit cost |
+| `fct_channel_margin_daily` | day × channel | the waterfall plus ad spend and CM3; new vs returning customers and their revenue | the report page and daily metrics |
+| `fct_ad_attribution_daily` | day × campaign | spend, impressions, clicks, platform-claimed conversions and revenue vs UTM-matched orders and revenue (E5) | ROAS, CPA, over-attribution |
+| `fct_customer_cohorts` | first-order month × months since | cohort size, active and repeat customers, cumulative CM2 per customer, nCAC | retention and customer value (webshop) |
+| `dim_wholesale_accounts` | wholesale account | name, country, contract currency, first and last invoice, lifetime revenue and CM2; join to `fct_order_margin` on `customer_id` | account share, margin and quiet accounts |
+
+Audit views: `audit_data_trust_report` (one row per problem with records affected and USD impact) and
+`audit_issues_daily` (per problem and day). The AI analyst's SQL tool can read only `marts` and `audit`.
+
 ## Metrics
 
 | Metric | Definition |

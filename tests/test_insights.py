@@ -364,7 +364,7 @@ def test_wholesale_headline_names_drivers_quiet_accounts_and_margin():
     assert h.startswith("Wholesale revenue $140k in Dec 2025–Nov 2026, +17% vs a year earlier.")
     assert "Most growth from Acct B (+$24k); biggest declines Acct A (-$4,000)." in h
     assert "1 account has gone quiet ($1,667/month at risk)." in h
-    assert h.endswith("Margin 20.0%, +0.0 pp.")
+    assert h.endswith("Margin 20.0% over 12 months; +0.0 pp in Dec 2025–Nov 2026 vs a year earlier.")
     assert "Concentration" not in h and "top 3" not in h
 
 

@@ -804,5 +804,7 @@ def wholesale_headline(a: pd.DataFrame) -> str:
         out.append(f"{len(q)} account{'s have' if len(q) > 1 else ' has'} gone quiet "
                    f"({_usd(q['revenue'].sum() / ACCOUNT_WINDOW_MONTHS)}/month at risk).")
     if at["margin_cmp"] is not None and at["margin_cmp_ya"] is not None:
-        out.append(f"Margin {at['margin_cmp']:.1%}, {(at['margin_cmp'] - at['margin_cmp_ya']) * 100:+.1f} pp.")
+        # the level over the whole window (as in the chart next to it), the change over the compared months
+        out.append(f"Margin {at['wholesale_margin']:.1%} over 12 months; "
+                   f"{(at['margin_cmp'] - at['margin_cmp_ya']) * 100:+.1f} pp in {span} vs a year earlier.")
     return " ".join(out)
