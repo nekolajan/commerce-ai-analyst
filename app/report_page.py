@@ -677,12 +677,8 @@ if "wholesale" in channels and not wholesale.empty:
                 f"The last {insights.ACCOUNT_WINDOW_MONTHS} months, because one account orders every few weeks and a "
                 f"single month is lumpy. Margin = CM2 (net revenue − product cost − freight). Days since the last "
                 f"invoice count to {as_of:%d %b %Y}.")
-        risk = ("a concentration risk" if at["top1_share"] > insights.TOP_ACCOUNT_LIMIT
-                or at["top3_share"] > insights.TOP3_ACCOUNT_LIMIT else "no single account carries the channel")
-        st.markdown(f"<div class='callout'><b>{at['accounts']}</b> active accounts. The largest, "
-                    f"<b>{html.escape(acc.iloc[0]['account_name'])}</b>, is <b>{at['top1_share']:.0%}</b> of wholesale "
-                    f"revenue; the top 3 are <b>{at['top3_share']:.0%}</b> and the top 5 <b>{at['top5_share']:.0%}</b>: "
-                    f"{risk}. Average margin {at['wholesale_margin']:.1%}.</div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='callout'>{html.escape(insights.wholesale_headline(acc))}</div>",
+                    unsafe_allow_html=True)
         a1, a2 = st.columns(2)
         with a1.container(border=True):
             st.markdown("<div class='chart-title'>Share of wholesale revenue</div><div class='chart-note'>Orange = "
@@ -701,30 +697,32 @@ if "wholesale" in channels and not wholesale.empty:
             st.markdown("<div class='callout'>No quiet or low-margin account.</div>", unsafe_allow_html=True)
         with st.expander(f"All {len(acc)} accounts"):
             av = acc[["account_name", "country", "contract_currency", "revenue", "share", "cm2", "margin", "invoices",
-                      "change_3m", "last_invoice", "days_since", "usual_gap"]].copy()
+                      "change_usd", "last_invoice", "days_since", "usual_gap"]].copy()
+            av.attrs = {}   # the table needs no metadata
             av["last_invoice"] = av["last_invoice"].dt.strftime("%d %b %Y")
             av.columns = ["Account", "Country", "Currency", "Revenue", "Share", "CM2", "Margin", "Invoices",
-                          "Last 3 months vs a year ago", "Last invoice", "Days since", "Usual gap (days)"]
+                          "Change vs a year ago", "Last invoice", "Days since", "Usual gap (days)"]
             pct = lambda x: "–" if pd.isna(x) else f"{x:.1%}"  # noqa: E731
             st.dataframe(av.style.format({"Revenue": usd, "Share": pct, "CM2": usd, "Margin": pct,
-                                          "Last 3 months vs a year ago": lambda x: "–" if pd.isna(x) else f"{x:+.0%}",
+                                          "Change vs a year ago": lambda x: "–" if pd.isna(x) else f"{x:+,.0f}",
                                           "Usual gap (days)": "{:.0f}"}),
                          hide_index=True, use_container_width=True)
             st.caption(f"Revenue, CM2 and invoices over {win}. Quiet = {insights.QUIET_MIN_DAYS}+ days without an "
                        f"invoice and more than {insights.QUIET_GAP_FACTOR}x the account's usual gap. Low margin = more "
                        f"than {insights.ACCOUNT_MARGIN_GAP_PP:.0f} pp below the average, for accounts with at least "
-                       f"{insights.ACCOUNT_MIN_SHARE:.0%} of revenue. Single accounts swing a lot over 3 months.")
+                       f"{insights.ACCOUNT_MIN_SHARE:.0%} of revenue. Change vs a year ago = revenue "
+                       f"over the same months as the callout above, USD.")
 
 
 # ---------------------------------------------------------------------------------------------- detail tables
-section("Detail", f"Margin waterfall by channel · {label(period, long=True)}",
+section("Channel profitability", f"Margin waterfall by channel · {label(period, long=True)}",
         "From net revenue to profit after ads. The total row adds the channels; its CM3 % comes from the totals.")
 wf = insights.waterfall(m, period, channels)
 wf.index.name = "Channel"
 st.dataframe(wf.style.format({c: usd for c in wf.columns if c != "CM3 %"} | {"CM3 %": "{:.1%}"}).apply(bold_total, axis=1),
              use_container_width=True)
 
-section("Detail", f"Campaigns · {label(period, long=True)}",
+section("Campaign performance", f"Campaigns · {label(period, long=True)}",
         "What the platform says vs what the orders show. CVR = orders per click; CPA and attributed ROAS from "
         "UTM-matched orders. The total row is calculated from the summed spend, clicks and orders.")
 ct = insights.campaign_table(camp, period)

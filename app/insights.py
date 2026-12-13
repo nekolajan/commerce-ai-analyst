@@ -585,7 +585,8 @@ def product_problems(lines: pd.DataFrame, month: str, channels: list[str] | None
 # ------------------------------------------------------------------------------------ executive summary
 def _usd(x) -> str:
     x = float(x)
-    return f"-${abs(x) / 1000:,.0f}k" if x <= -10000 else f"${x / 1000:,.0f}k" if x >= 10000 else f"${x:,.0f}"
+    sign = "-" if x < 0 else ""
+    return f"{sign}${abs(x) / 1000:,.0f}k" if abs(x) >= 10000 else f"{sign}${abs(x):,.0f}"
 
 
 def _change(cur, base) -> float | None:
@@ -708,11 +709,15 @@ def accounts(invoices: pd.DataFrame, names: pd.DataFrame, month: str, as_of=None
     a["share"] = a["revenue"] / a["revenue"].sum()
     a = a.sort_values("revenue", ascending=False)
     a["rank"] = range(1, len(a) + 1)
-    last3 = [month_shift(month, -i) for i in range(3)]
-    ya3 = [year_ago(x) for x in last3]
-    a["revenue_3m"] = inv[inv["month"].isin(last3)].groupby("account_id")["net_revenue"].sum().reindex(a.index).fillna(0)
-    a["revenue_3m_ya"] = inv[inv["month"].isin(ya3)].groupby("account_id")["net_revenue"].sum().reindex(a.index)
-    a["change_3m"] = a["revenue_3m"] / a["revenue_3m_ya"].where(a["revenue_3m_ya"] > 0) - 1
+    # vs a year ago: only the window's months whose year-ago month has data (the data starts Jan 2025)
+    have = set(inv["month"])
+    cmp = [x for x in window if year_ago(x) in have]
+    cur = inv[inv["month"].isin(cmp)]
+    ya = inv[inv["month"].isin([year_ago(x) for x in cmp])]
+    by_cur = cur.groupby("account_id")["net_revenue"].sum()
+    by_ya = ya.groupby("account_id")["net_revenue"].sum()
+    change = by_cur.sub(by_ya, fill_value=0)       # includes accounts lost or won since a year ago
+    a["change_usd"] = change.reindex(a.index) if cmp else None
     hist = inv[inv["order_date"] <= as_of].sort_values("order_date")
     a["last_invoice"] = hist.groupby("account_id")["order_date"].max().reindex(a.index)
     a["days_since"] = (as_of - a["last_invoice"]).dt.days
@@ -726,7 +731,13 @@ def accounts(invoices: pd.DataFrame, names: pd.DataFrame, month: str, as_of=None
     a = a.reset_index()
     a.attrs.update(top1_share=float(a["share"].iloc[0]), top3_share=float(a["share"].head(3).sum()),
                    top5_share=float(a["share"].head(5).sum()), wholesale_margin=float(wm), window=window,
-                   months_with_data=int(w["month"].nunique()),
+                   months_with_data=int(w["month"].nunique()), compare_months=cmp,
+                   revenue_cmp=float(cur["net_revenue"].sum()), revenue_cmp_ya=float(ya["net_revenue"].sum()),
+                   margin_cmp=float(cur["cm2"].sum() / cur["net_revenue"].sum()) if len(cur) else None,
+                   margin_cmp_ya=float(ya["cm2"].sum() / ya["net_revenue"].sum()) if len(ya) else None,
+                   # a plain dict: pandas compares attrs when it combines frames, and a Series there fails
+                   changes={str(k): float(v) for k, v in change.rename(
+                       index=names.set_index("account_id")["account_name"].to_dict()).sort_values().items()},
                    accounts=len(a), as_of=as_of)
     return a
 
@@ -761,3 +772,37 @@ def account_problems(invoices: pd.DataFrame, names: pd.DataFrame, month: str, as
             "review_account_terms", round(float((at["wholesale_margin"] - r.margin) * r.revenue), 2),
             "account_low_margin"))
     return out
+
+
+def wholesale_headline(a: pd.DataFrame) -> str:
+    """What changed in wholesale and what is at risk, in plain words (the accounts section callout).
+
+    Concentration is not repeated here: it only shows, as a card, when it crosses the limits.
+    """
+    at = a.attrs
+    cmp = at["compare_months"]
+    if not cmp:
+        first = at["window"][-at["months_with_data"]]
+        span = f"{period_label(first)}–{period_label(at['window'][-1])}" if at["months_with_data"] > 1 else period_label(first)
+        return (f"Wholesale revenue {_usd(a['revenue'].sum())} in {span}, margin {at['wholesale_margin']:.1%}. "
+                "No year-ago data to compare yet.")
+    span = f"{period_label(cmp[0])}–{period_label(cmp[-1])}" if len(cmp) > 1 else period_label(cmp[0])
+    chg = _change(at["revenue_cmp"], at["revenue_cmp_ya"])
+    out = [f"Wholesale revenue {_usd(at['revenue_cmp'])} in {span}, {chg:+.0%} vs a year earlier."]
+    ch = pd.Series(at["changes"], dtype=float).sort_values()
+    up = [f"{n} ({'+' if v >= 0 else ''}{_usd(v)})" for n, v in ch[ch > 0].sort_values(ascending=False).head(2).items()]
+    down = [f"{n} ({_usd(v)})" for n, v in ch[ch < 0].head(2).items()]
+    parts = []
+    if up:
+        parts.append("Most growth from " + " and ".join(up))
+    if down:
+        parts.append(("biggest declines " if parts else "Biggest declines ") + " and ".join(down))
+    if parts:
+        out.append("; ".join(parts) + ".")
+    q = a[a["quiet"]]
+    if len(q):
+        out.append(f"{len(q)} account{'s have' if len(q) > 1 else ' has'} gone quiet "
+                   f"({_usd(q['revenue'].sum() / ACCOUNT_WINDOW_MONTHS)}/month at risk).")
+    if at["margin_cmp"] is not None and at["margin_cmp_ya"] is not None:
+        out.append(f"Margin {at['margin_cmp']:.1%}, {(at['margin_cmp'] - at['margin_cmp_ya']) * 100:+.1f} pp.")
+    return " ".join(out)

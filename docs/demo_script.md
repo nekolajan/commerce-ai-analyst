@@ -25,10 +25,10 @@ Before recording: run `streamlit run app/report_page.py` and select 2026-09; ope
 ## 3. The result (0:50–1:30) · README, "Results"
 
 > "Then I asked an AI agent thirty business questions, twice, with the same model. First with access to the
-> raw tables, the way most 'chat with your data' tools work: it got eleven right. Then through a semantic
-> layer, approved definitions of revenue, margin and ROAS: thirty out of thirty, five times fewer steps and
-> three times faster. And a stronger model gave the same wrong answers on raw data. The fix isn't a better
-> model. It's a better data layer."
+> raw tables, the way most 'chat with your data' tools work: it got ten right. Then through a semantic
+> layer, approved definitions of revenue, margin and ROAS: thirty out of thirty, four times fewer steps and
+> three times faster. The wrong answers weren't absurd: a few percent off, the kind nobody catches in a
+> meeting. The fix is a better data layer."
 
 Point at the row "E5 ad platform over-attribution: 0/3 vs 3/3".
 

@@ -351,3 +351,33 @@ def test_low_margin_account_is_flagged_with_gap_in_usd():
     p = [x for x in insights.account_problems(inv, NAMES, "2026-11") if x["rule"] == "account_low_margin"]
     assert [x["subject"] for x in p] == ["Acct A"]
     assert abs(p[0]["impact_usd"] - (a.attrs["wholesale_margin"] - 0.10) * 24000) < 0.01
+
+
+def test_wholesale_headline_names_drivers_quiet_accounts_and_margin():
+    spec = {x: (2, 1000, 0.20) for x in "ABCDE"}
+    inv = invoices_frame(spec, months=24)
+    grow = (inv["account_id"] == "B") & (inv["order_date"] >= "2025-12")
+    inv.loc[grow, ["net_revenue", "cogs", "cm2"]] *= 2                                           # B doubles
+    inv = inv[~((inv["account_id"] == "A") & (inv["order_date"] >= "2026-10-01"))]               # A goes quiet
+    h = insights.wholesale_headline(insights.accounts(inv, NAMES, "2026-11"))
+    # 120k a year earlier; now +24k from B, -4k from A (no invoices in Oct-Nov)
+    assert h.startswith("Wholesale revenue $140k in Dec 2025–Nov 2026, +17% vs a year earlier.")
+    assert "Most growth from Acct B (+$24k); biggest declines Acct A (-$4,000)." in h
+    assert "1 account has gone quiet ($1,667/month at risk)." in h
+    assert h.endswith("Margin 20.0%, +0.0 pp.")
+    assert "Concentration" not in h and "top 3" not in h
+
+
+def test_usd_formats_negative_small_amounts():
+    assert insights._usd(-4793) == "-$4,793" and insights._usd(-23000) == "-$23k" and insights._usd(950) == "$950"
+
+
+def test_frames_with_attrs_survive_pandas_concat():
+    """Streamlit's styler concatenates columns; pandas then compares attrs (a Series there used to fail)."""
+    inv = invoices_frame({x: (2, 1000, 0.20) for x in "ABCDE"}, months=24)
+    a = insights.accounts(inv, NAMES, "2026-11")
+    pd.concat([a[c] for c in a.columns], axis=1)
+    pd.concat([a[["revenue"]], a[["margin"]]], axis=1).astype(object)
+    months = [f"2026-{i:02d}" for i in range(1, 12)]
+    p = insights.products(sku_lines(months, range_of_products()), "2026-11")
+    pd.concat([p[c] for c in p.columns], axis=1)

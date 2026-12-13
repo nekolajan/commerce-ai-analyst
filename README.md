@@ -21,28 +21,28 @@ This project builds the whole chain for a realistic company and measures what ea
 
 | | Agent on raw tables | Agent on the semantic layer |
 |---|---:|---:|
-| **Correct answers** | **11/30 (37%)** | **30/30 (100%)** |
-| Tool calls per question | 14.4 | 2.6 |
-| Seconds per question | 42 | 12 |
-| Input tokens (all 30 questions) | 1.98M | 0.23M |
+| **Correct answers** | **10/30 (33%)** | **30/30 (100%)** |
+| Tool calls per question | 14.3 | 3.2 |
+| Seconds per question | 39 | 12 |
+| Input tokens (all 30 questions) | 2.19M | 0.28M |
 
 | Data problem the question touches | Raw agent | Semantic agent |
 |---|---:|---:|
-| E1 duplicate orders | 6/20 | 20/20 |
-| E2 refunds in a later month | 5/14 | 14/14 |
-| E3 wrong currency | 2/7 | 7/7 |
+| E1 duplicate orders | 5/20 | 20/20 |
+| E2 refunds in a later month | 4/14 | 14/14 |
+| E3 wrong currency | 1/7 | 7/7 |
 | E4 timezones | 7/17 | 17/17 |
 | E5 ad platform over-attribution | 0/3 | 3/3 |
-| E6 current vs historical cost | 2/8 | 8/8 |
+| E6 current vs historical cost | 1/8 | 8/8 |
 | none (control) | 2/3 | 3/3 |
 
 A wrong answer is one more than 0.1% off for amounts, any count that is not exact, or more than
 0.1 percentage points off for percentages. Model: Claude Haiku for both agents. Full results in
 [reports/eval_results.md](reports/eval_results.md).
 
-**The raw agent does not fail because the model is weak.** A stronger model returned the same wrong numbers
-on the same questions: the data is wrong in ways that look plausible. The fix is the data layer, not a bigger
-model.
+**The raw agent's wrong answers look right.** Most are within a few percent of the truth (revenue $423k
+instead of $420k, ROAS 4.65 instead of 4.41), because the data is wrong in ways that look plausible. Nobody
+would catch them in a meeting. The fix is the data layer.
 
 Also verified:
 - **Warehouse vs ground truth:** every monthly metric per channel matches to the cent.
