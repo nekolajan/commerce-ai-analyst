@@ -1,5 +1,3 @@
-https://github.com/user-attachments/assets/8048c28e-c9d3-4175-85f8-27d1741bb94e
-
 # commerce-ai-analyst
 
 **An AI analyst for a multi-channel commerce business that answers from verified numbers, and proves it.**
@@ -17,9 +15,9 @@ This project builds the whole chain for a realistic company and measures what ea
 3. **AI analyst:** an agent answers through a semantic layer over MCP, and an evaluation suite measures its
    accuracy against known correct answers.
 
+https://github.com/user-attachments/assets/8048c28e-c9d3-4175-85f8-27d1741bb94e
+
 ## Results
-
-
 
 
 **Same model, same 30 business questions, two ways to the data:**
