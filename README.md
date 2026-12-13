@@ -1,3 +1,5 @@
+https://github.com/user-attachments/assets/8048c28e-c9d3-4175-85f8-27d1741bb94e
+
 # commerce-ai-analyst
 
 **An AI analyst for a multi-channel commerce business that answers from verified numbers, and proves it.**
@@ -18,7 +20,6 @@ This project builds the whole chain for a realistic company and measures what ea
 ## Results
 
 
-https://github.com/user-attachments/assets/8048c28e-c9d3-4175-85f8-27d1741bb94e
 
 
 **Same model, same 30 business questions, two ways to the data:**
