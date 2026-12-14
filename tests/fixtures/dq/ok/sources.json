@@ -1,0 +1,78 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/sources/v3.json",
+    "dbt_version": "1.12.8",
+    "generated_at": "2026-12-14T08:05:00Z",
+    "invocation_id": "00000000-0000-0000-0000-000000000001",
+    "env": {}
+  },
+  "results": [
+    {
+      "unique_id": "source.commerce_ai_analyst.raw.shopify__orders",
+      "max_loaded_at": "2026-12-14T07:30:00+00:00",
+      "snapshotted_at": "2026-12-14T08:05:00Z",
+      "max_loaded_at_time_ago_in_s": 2100.0,
+      "status": "pass",
+      "criteria": {
+        "warn_after": {
+          "count": 24,
+          "period": "hour"
+        },
+        "error_after": {
+          "count": 48,
+          "period": "hour"
+        },
+        "filter": null
+      },
+      "adapter_response": {},
+      "timing": [],
+      "thread_id": "Thread-1",
+      "execution_time": 0.6
+    },
+    {
+      "unique_id": "source.commerce_ai_analyst.raw.meta_ads__campaign_daily",
+      "max_loaded_at": "2026-12-14T07:30:00+00:00",
+      "snapshotted_at": "2026-12-14T08:05:00Z",
+      "max_loaded_at_time_ago_in_s": 2100.0,
+      "status": "pass",
+      "criteria": {
+        "warn_after": {
+          "count": 24,
+          "period": "hour"
+        },
+        "error_after": {
+          "count": 48,
+          "period": "hour"
+        },
+        "filter": null
+      },
+      "adapter_response": {},
+      "timing": [],
+      "thread_id": "Thread-1",
+      "execution_time": 0.6
+    },
+    {
+      "unique_id": "source.commerce_ai_analyst.raw.google_ads__campaign_daily",
+      "max_loaded_at": "2026-12-14T07:30:00+00:00",
+      "snapshotted_at": "2026-12-14T08:05:00Z",
+      "max_loaded_at_time_ago_in_s": 2100.0,
+      "status": "pass",
+      "criteria": {
+        "warn_after": {
+          "count": 24,
+          "period": "hour"
+        },
+        "error_after": {
+          "count": 48,
+          "period": "hour"
+        },
+        "filter": null
+      },
+      "adapter_response": {},
+      "timing": [],
+      "thread_id": "Thread-1",
+      "execution_time": 0.6
+    }
+  ],
+  "elapsed_time": 3.2
+}

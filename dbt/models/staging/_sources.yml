@@ -5,9 +5,20 @@ sources:
     description: >
       Raw exports from the source systems, loaded by scripts/load_bigquery.py.
       Every column is STRING; typing and cleaning happen in staging.
+      Each table has _loaded_at (TIMESTAMP, UTC), written by the loader at load time.
+      Freshness (`dbt source freshness`, results in target/sources.json) is checked on the
+      sources the daily numbers depend on: webshop orders and ad spend.
+    config:
+      loaded_at_field: _loaded_at
     tables:
       - name: shopify__orders
-        description: Webshop orders. Contains duplicates from webhook retries (E1).
+        description: >
+          Webshop orders. Contains duplicates from webhook retries (E1); _ingested_at is the
+          webhook delivery time, _loaded_at the warehouse load time.
+        config:
+          freshness:
+            warn_after: {count: 24, period: hour}
+            error_after: {count: 48, period: hour}
       - name: shopify__order_lines
       - name: shopify__refunds
       - name: shopify__customers
@@ -22,5 +33,15 @@ sources:
       - name: erp__product_costs
       - name: tpl__shipments
       - name: meta_ads__campaign_daily
+        description: Meta Ads spend per campaign and day.
+        config:
+          freshness:
+            warn_after: {count: 24, period: hour}
+            error_after: {count: 48, period: hour}
       - name: google_ads__campaign_daily
+        description: Google Ads spend per campaign and day.
+        config:
+          freshness:
+            warn_after: {count: 24, period: hour}
+            error_after: {count: 48, period: hour}
       - name: reference__fx_rates

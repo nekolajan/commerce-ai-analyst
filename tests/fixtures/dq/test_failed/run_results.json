@@ -1,0 +1,66 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v6.json",
+    "dbt_version": "1.12.8",
+    "generated_at": "2026-12-14T08:00:00Z",
+    "invocation_started_at": "2026-12-14T07:59:20Z",
+    "invocation_id": "00000000-0000-0000-0000-000000000000",
+    "env": {}
+  },
+  "results": [
+    {
+      "unique_id": "model.commerce_ai_analyst.fct_order_margin",
+      "status": "success",
+      "failures": null,
+      "message": "CREATE TABLE (1.0k rows)",
+      "execution_time": 2.1,
+      "timing": [],
+      "thread_id": "Thread-1",
+      "adapter_response": {}
+    },
+    {
+      "unique_id": "model.commerce_ai_analyst.fct_channel_margin_daily",
+      "status": "success",
+      "failures": null,
+      "message": "CREATE TABLE (1.0k rows)",
+      "execution_time": 2.1,
+      "timing": [],
+      "thread_id": "Thread-1",
+      "adapter_response": {}
+    },
+    {
+      "unique_id": "test.commerce_ai_analyst.not_null_fct_order_margin_order_id.1a2b3c4d5e",
+      "status": "pass",
+      "failures": 0,
+      "message": null,
+      "execution_time": 0.9,
+      "timing": [],
+      "thread_id": "Thread-2",
+      "adapter_response": {}
+    },
+    {
+      "unique_id": "test.commerce_ai_analyst.unique_fct_order_margin_order_id.6f7a8b9c0d",
+      "status": "pass",
+      "failures": 0,
+      "message": null,
+      "execution_time": 0.9,
+      "timing": [],
+      "thread_id": "Thread-2",
+      "adapter_response": {}
+    },
+    {
+      "unique_id": "test.commerce_ai_analyst.assert_no_orders_lost_in_intermediate",
+      "status": "fail",
+      "failures": 3,
+      "message": "Got 3 results, configured to fail if != 0",
+      "execution_time": 0.9,
+      "timing": [],
+      "thread_id": "Thread-2",
+      "adapter_response": {}
+    }
+  ],
+  "elapsed_time": 40.0,
+  "args": {
+    "which": "build"
+  }
+}
