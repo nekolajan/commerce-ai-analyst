@@ -35,8 +35,9 @@ server = Server(
         "State which metric definition you used. To explain a change, compare the month with the average of "
         "the previous 6 months (the same baseline as the report page) unless the user asks for another one. "
         "Every tool that returns numbers also returns provenance: the tables read, the SQL that ran, "
-        "the data cutoff and the data checks. End every answer that gives numbers with the provenance "
-        "footer as one line, copied as returned: 'Source: <tables> · Data through: <date> · Checks: ...'. "
+        "the data cutoff and the data checks, and an answer_footer. End every answer that gives numbers "
+        "with answer_footer as its last line, copied exactly as returned, never reworded or shortened: "
+        "'Source: <tables> · Data through: <date> · Checks: ...'. "
         "If the answer used several queries, write one footer: list every table once, use the earliest "
         "Data through date and the Checks part from the latest call. If the footer contains ⚠ (stale data, "
         "a failed test or a stale source), add one plain sentence before it saying what that means for "
@@ -53,9 +54,9 @@ def _with_sql_provenance(result: dict, sql: str, allowed: list[str]) -> dict:
         return result
     executed = tools.check_sql(sql, allowed)
     sources = provenance.tables_in_sql(executed)
-    result["provenance"] = provenance.build(
-        sources, executed, provenance.data_cutoff(sources, project=PROJECT, location=LOCATION), _dq_status())
-    return result
+    cutoff = provenance.data_cutoff(sources, project=PROJECT, location=LOCATION,
+                                    asked_through=provenance.period_end(executed))
+    return provenance.attach(result, provenance.build(sources, executed, cutoff, _dq_status()))
 
 
 @server.tool()
@@ -73,7 +74,8 @@ def query_metrics(metrics: list[str], group_by: list[str] | None = None, where: 
     group_by: e.g. ["metric_time__month", "channel_day__channel"].
     where: e.g. "{{ Dimension('channel_day__channel') }} = 'webshop'".
     start_time / end_time: YYYY-MM-DD, inclusive. order_by: e.g. ["-cm3"] for descending.
-    Returns rows plus provenance: tables, compiled SQL, data cutoff, data checks and the answer footer.
+    Returns rows, answer_footer (end your answer with it, copied exactly) and provenance: tables,
+    compiled SQL, data cutoff and data checks.
     show_sql is kept for compatibility; the SQL is always in provenance.sql.
     """
     result = tools.query_metrics(metrics, group_by, where, start_time, end_time, order_by, limit, show_sql=True)
@@ -82,10 +84,10 @@ def query_metrics(metrics: list[str], group_by: list[str] | None = None, where: 
     sql = result.pop("sql", None)
     sem = provenance.semantic_sources(metrics)
     sources = provenance.tables_in_sql(sql) or sem["tables"]
-    result["provenance"] = provenance.build(
-        sources, sql, provenance.data_cutoff(sources, project=PROJECT, location=LOCATION), _dq_status(),
-        semantic_models=sem["semantic_models"])
-    return result
+    cutoff = provenance.data_cutoff(sources, project=PROJECT, location=LOCATION,
+                                    asked_through=provenance.period_end(sql, end_time))
+    return provenance.attach(result, provenance.build(sources, sql, cutoff, _dq_status(),
+                                                      semantic_models=sem["semantic_models"]))
 
 
 @server.tool()
@@ -102,8 +104,8 @@ def mart_sql(sql: str) -> dict:
     audit.audit_data_trust_report   one row per data problem, with first_seen / last_seen
     audit.audit_issues_daily        per problem and day: affected records and USD impact
 
-    Returns rows plus provenance: the SQL as executed, the tables it touched, the data cutoff,
-    data checks and the answer footer.
+    Returns rows, answer_footer (end your answer with it, copied exactly) and provenance: the SQL
+    as executed, the tables it touched, the data cutoff and data checks.
     """
     return _with_sql_provenance(tools.guarded_sql(sql, ["marts", "audit"], PROJECT, LOCATION, tool_name="mart_sql"),
                                 sql, ["marts", "audit"])

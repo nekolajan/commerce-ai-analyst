@@ -191,7 +191,8 @@ Source: marts.fct_channel_margin_daily · Data through: 2026-11-30 · Checks: 45
 
 The tables come from the SQL that actually ran (compiled by MetricFlow, or the guarded SQL), *Data through*
 is the latest event date in those tables, and *Checks* are the dbt tests and source freshness from the last
-run. Stale data, a failed test or a late source turn the footer into a ⚠ warning with the reason. The SQL
+run. Data that end before the period the question asks about, a failed test or a late source turn the
+footer into a ⚠ warning with the reason (November figures are complete when the data run through 30 Nov). The SQL
 itself comes back with every result, so Claude can show it on request. Every SQL query also lands in
 `logs/analyst_queries.jsonl`.
 

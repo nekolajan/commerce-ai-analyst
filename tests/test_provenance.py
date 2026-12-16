@@ -108,6 +108,28 @@ def test_cutoff_lookup_failure_does_not_raise():
     assert c["no_cutoff_for"] == ["raw.shopify__orders"]
 
 
+@pytest.mark.parametrize("sql,end_time,expected", [
+    ("where order_date >= '2026-11-01' and order_date < '2026-12-01'", None, "2026-11-30"),
+    ("WHERE TIMESTAMP_TRUNC(date, day) BETWEEN '2026-11-01' AND '2026-11-30'", None, "2026-11-30"),
+    ("where date = '2026-11-15'", None, "2026-11-15"),
+    ("select max(order_date) from marts.fct_order_margin", None, None),
+    ("anything", "2026-10-31", "2026-10-31"),
+])
+def test_period_end(sql, end_time, expected):
+    assert P.period_end(sql, end_time) == expected
+
+
+def test_old_data_covering_the_asked_period_is_not_stale():
+    """November figures are complete when the data run through 30 Nov, however long ago that was."""
+    fetch = fake_fetch({"marts.fct_order_margin": "2026-11-30"})
+    nov = P.data_cutoff(["marts.fct_order_margin"], fetch=fetch, today=TODAY, asked_through="2026-11-30")
+    assert nov["covers_period"] and not nov["stale"]
+    dec = P.data_cutoff(["marts.fct_order_margin"], fetch=fetch, today=TODAY, asked_through="2026-12-13")
+    assert not dec["covers_period"] and dec["stale"]
+    open_ended = P.data_cutoff(["marts.fct_order_margin"], fetch=fetch, today=TODAY)
+    assert open_ended["stale"]
+
+
 # ------------------------------------------------------------------------------------------- footer
 def footer_for(case, cutoff_date):
     cutoff = P.data_cutoff(["marts.fct_channel_margin_daily"],
@@ -134,6 +156,21 @@ def test_footer_stale_demo_state():
     assert p["data_cutoff"]["stale"] and p["data_quality"]["status"] == "fail"
     assert set(p["data_quality"]["stale_sources"]) == {"raw.shopify__orders", "raw.meta_ads__campaign_daily",
                                                        "raw.google_ads__campaign_daily"}
+
+
+def test_footer_for_a_covered_month_keeps_only_the_checks_warning():
+    cutoff = P.data_cutoff(["marts.fct_channel_margin_daily"],
+                           fetch=fake_fetch({"marts.fct_channel_margin_daily": "2026-11-30"}), today=TODAY,
+                           asked_through="2026-11-30")
+    f = P.build(["marts.fct_channel_margin_daily"], None, cutoff, dq("stale"))["footer"]
+    assert "Data through: 2026-11-30 · ⚠ Checks: 3/3 passed" in f
+
+
+def test_attach_puts_footer_and_rule_next_to_rows():
+    prov = footer_for("ok", "2026-12-13")
+    r = P.attach({"rows": []}, prov)
+    assert r["answer_footer"] == prov["footer"] and "copied exactly" in r["answer_footer_rule"]
+    assert r["provenance"] is prov
 
 
 def test_footer_failed_test():
@@ -175,6 +212,16 @@ def test_query_metrics_returns_compiled_sql_and_footer(server, monkeypatch):
     assert p["data_cutoff"]["data_cutoff"] == YESTERDAY
     assert p["footer"].startswith(f"Source: marts.fct_channel_margin_daily · Data through: {YESTERDAY} · Checks: 3/3")
     assert "sql" not in r                       # the SQL lives in provenance only
+    assert r["answer_footer"] == p["footer"]
+
+
+def test_query_metrics_for_a_finished_month_is_not_flagged_stale(server, monkeypatch):
+    monkeypatch.setattr(P, "_bigquery_fetch", lambda project, location: fake_fetch(
+        {"marts.fct_channel_margin_daily": "2026-11-30"}))
+    monkeypatch.setattr(server.tools, "query_metrics",
+                        lambda *a, **k: {"rows": [], "row_count": 0, "sql": P.parse_explain(EXPLAIN)})
+    r = server.query_metrics(["net_revenue"], start_time="2026-11-01", end_time="2026-11-30")
+    assert "Data through: 2026-11-30 · Checks" in r["answer_footer"]
 
 
 def test_mart_sql_returns_executed_sql_and_tables(server, monkeypatch):

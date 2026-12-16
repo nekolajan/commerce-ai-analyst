@@ -113,12 +113,33 @@ def _run_mtime() -> float:
         return 0.0
 
 
+def period_end(sql: str | None, end_time: str | None = None) -> str | None:
+    """Last day the question asks about: end_time if given, else the latest date literal in the SQL.
+
+    A literal compared with '<' (e.g. order_date < '2026-12-01') is exclusive, so its day before
+    is the period end. Without any date the question is open-ended (e.g. "last 30 days").
+    """
+    if end_time:
+        return str(end_time)[:10]
+    best = None
+    for op, lit in re.findall(r"(<=|<|>=|>|=|between|and)?\s*'(\d{4}-\d{2}-\d{2})", sql or "", re.I):
+        d = date.fromisoformat(lit)
+        if op == "<":
+            d = date.fromordinal(d.toordinal() - 1)
+        best = max(best, d) if best else d
+    return best.isoformat() if best else None
+
+
 def data_cutoff(tables: list[str], fetch: Callable[[list[str]], dict] | None = None,
-                project: str = "", location: str = "EU", today: date | None = None) -> dict:
+                project: str = "", location: str = "EU", today: date | None = None,
+                asked_through: str | None = None) -> dict:
     """Latest event date across the queried tables.
 
     data_cutoff is the earliest of the tables' latest dates: an answer that combines tables is
     only complete up to the table that ends first. Unknown tables are listed, not guessed.
+    Stale means the data end more than CUTOFF_STALE_DAYS ago AND before the period the question
+    asks about (asked_through): November figures are complete when the data run through 30 Nov,
+    however long ago that was.
     """
     today = today or datetime.now(timezone.utc).date()
     known = [t for t in tables if t in CUTOFF_EXPR]
@@ -142,8 +163,9 @@ def data_cutoff(tables: list[str], fetch: Callable[[list[str]], dict] | None = N
     dates = [d for d in by_table.values() if d]
     cutoff = min(dates)[:10] if dates else None
     age = (today - date.fromisoformat(cutoff)).days if cutoff else None
-    out = {"data_cutoff": cutoff, "age_days": age,
-           "stale": bool(age is not None and age > CUTOFF_STALE_DAYS), "by_table": by_table}
+    covers = bool(cutoff and asked_through and cutoff >= asked_through)
+    out = {"data_cutoff": cutoff, "age_days": age, "asked_through": asked_through, "covers_period": covers,
+           "stale": bool(age is not None and age > CUTOFF_STALE_DAYS and not covers), "by_table": by_table}
     if [t for t in tables if t not in CUTOFF_EXPR]:
         out["no_cutoff_for"] = [t for t in tables if t not in CUTOFF_EXPR]
     if error:
@@ -220,6 +242,19 @@ def trim_quality(dq: dict) -> dict:
             "notes": dq.get("notes") or []}
 
 
+FOOTER_RULE = ("End your answer with this footer as its last line, copied exactly, including any ⚠. "
+               "If you combine several tool results, write one footer: every table once, the earliest "
+               "Data through, the Checks part of the latest result.")
+
+
 def build(sources: list[str], sql: str | None, cutoff: dict, dq: dict, **extra) -> dict:
     return {"sources": sources, **extra, "sql": sql, "data_cutoff": cutoff,
             "data_quality": trim_quality(dq), "footer": footer(sources, cutoff, dq)}
+
+
+def attach(result: dict, prov: dict) -> dict:
+    """Put the footer and the rule for it next to the rows, where the model reads first."""
+    result["answer_footer"] = prov["footer"]
+    result["answer_footer_rule"] = FOOTER_RULE
+    result["provenance"] = prov
+    return result
