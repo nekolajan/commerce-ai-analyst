@@ -147,9 +147,10 @@ def query_metrics(metrics: list[str], group_by: list[str] | None = None, where: 
             result["rows"] = rows
             result["row_count"] = len(rows)
         if show_sql and "error" not in result:
+            from analyst.provenance import parse_explain
             ex = subprocess.run(cmd + ["--explain"], cwd=DBT_DIR, env=env, capture_output=True, text=True,
                                 timeout=180)
-            result["sql"] = ex.stdout[-4000:]
+            result["sql"] = parse_explain(ex.stdout) or ex.stdout[-4000:]
         _log({"tool": "query_metrics", "args": result | {"rows": None}, "ok": "error" not in result,
               "seconds": round(time.time() - t0, 2)})
         return result

@@ -87,7 +87,7 @@ Everything runs on BigQuery with dbt Core; the agent uses Claude through MCP; th
 | Warehouse | [`dbt/models/`](dbt/models) | staging → intermediate → marts (per order, per product line, per day, per customer cohort); each data problem fixed where it belongs |
 | Data Trust Audit | [`dbt/models/audit/`](dbt/models/audit), [`scripts/audit_report.py`](scripts/audit_report.py) | detects every problem from raw data alone and writes a report for the client |
 | Semantic layer | [`dbt/models/semantic/`](dbt/models/semantic) | 53 metrics (net revenue, CM1-CM3, MER, ROAS vs platform ROAS, CTR, conversion rate, CPA, product margin, product refund rate, AOV, new customers, repeat share, nCAC...) with descriptions and owners |
-| AI analyst | [`analyst/`](analyst) | `search_semantic`, `query_metrics` (MetricFlow), guarded read-only SQL; MCP server |
+| AI analyst | [`analyst/`](analyst) | `search_semantic`, `query_metrics` (MetricFlow), guarded read-only SQL, data quality status and a provenance footer on every answer; MCP server |
 | Evaluation | [`evals/`](evals) | 30 questions with computed answers; raw-tables agent vs semantic-layer agent |
 | Report page | [`app/`](app) | month or week view: a three-sentence summary, headline numbers vs last year, customers and retention, products, wholesale accounts, and every problem with its root cause and one action from a fixed catalog |
 | Proof | [`scripts/check_against_truth.py`](scripts/check_against_truth.py), [`tests/`](tests) | warehouse, audit and rules checked against the ground truth |
@@ -182,7 +182,17 @@ Then ask in plain language, for example:
 - *Meta says our September 2026 ROAS was 6.8. What is the real number per campaign?*
 - *Can I trust the wholesale revenue numbers? What is wrong in the sources?*
 
-Claude picks the approved metric, queries it, and says which definition it used. Every SQL query lands in
+Claude picks the approved metric, queries it, and says which definition it used. Every answer with numbers
+ends with a provenance footer built by the server, not by the model:
+
+```
+Source: marts.fct_channel_margin_daily · Data through: 2026-11-30 · Checks: 45/45 passed, last run 2 h ago
+```
+
+The tables come from the SQL that actually ran (compiled by MetricFlow, or the guarded SQL), *Data through*
+is the latest event date in those tables, and *Checks* are the dbt tests and source freshness from the last
+run. Stale data, a failed test or a late source turn the footer into a ⚠ warning with the reason. The SQL
+itself comes back with every result, so Claude can show it on request. Every SQL query also lands in
 `logs/analyst_queries.jsonl`.
 
 ![Claude answering through the MCP server](docs/claude_mcp.png)
